@@ -144,6 +144,8 @@ export default function QuotationAssignedTaskPage() {
   // Confirmation step for post-agreement revisions
   const [submitConfirmStep, setSubmitConfirmStep] = useState(false);
   const [nextRevisionNumber, setNextRevisionNumber] = useState<number>(1);
+  const [suggestedVersionName, setSuggestedVersionName] = useState("");
+  const [customVersionName, setCustomVersionName] = useState("");
   const selectedMonthLabel =
     availableMonths.find((month) => month.value === selectedMonth)?.label ?? "All Assigned Months";
 
@@ -300,6 +302,15 @@ export default function QuotationAssignedTaskPage() {
   };
 
   const openSubmitDialog = (lead: TaskLead) => {
+    const nextVer = (lead.nextVersionNumber ?? 1);
+    const isPost = lead.isPostAgreement ?? false;
+    const suggested = isPost
+      ? `Post-Agreement Revision ${nextVer}`
+      : nextVer === 1
+        ? "Initial Quotation"
+        : `Quotation Version ${nextVer}`;
+    setSuggestedVersionName(suggested);
+    setCustomVersionName(suggested);
     setSubmitLead(lead);
     setSubmitNote("");
     setSubmitConfirmStep(false);
@@ -349,6 +360,7 @@ export default function QuotationAssignedTaskPage() {
           body: JSON.stringify({
             note: submitNote.trim() || undefined,
             quotationType: finalQuotationType,
+            versionName: (customVersionName.trim() || suggestedVersionName) || undefined,
             files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
           }),
         },
@@ -360,6 +372,8 @@ export default function QuotationAssignedTaskPage() {
       toast.success("Quotation submitted to Senior CRM Review Center");
       setSubmitLead(null);
       setSubmitNote("");
+      setCustomVersionName("");
+      setSuggestedVersionName("");
       setSubmitAttachments([{ id: crypto.randomUUID(), file: null, documentType: "SHORT", packageType: "PREMIUM" }]);
       await loadTasks(selectedMonth);
     } catch (error) {
@@ -866,6 +880,8 @@ export default function QuotationAssignedTaskPage() {
           if (!open) {
             setSubmitLead(null);
             setSubmitNote("");
+            setCustomVersionName("");
+            setSuggestedVersionName("");
           }
         }}
       >
@@ -877,6 +893,34 @@ export default function QuotationAssignedTaskPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+            {/* Version Name */}
+            <div className="space-y-1.5 rounded-md border border-primary/20 bg-primary/5 p-3">
+              <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                📁 Quotation File Name
+              </p>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={customVersionName}
+                  onChange={(e) => setCustomVersionName(e.target.value)}
+                  placeholder="Enter version name..."
+                  className="h-8 text-xs flex-1"
+                />
+                {customVersionName !== suggestedVersionName && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-xs text-muted-foreground shrink-0"
+                    onClick={() => setCustomVersionName(suggestedVersionName)}
+                  >
+                    Reset
+                  </Button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                💡 Suggested: <span className="italic">{suggestedVersionName}</span>
+              </p>
+            </div>
             <div className="space-y-2">
               <p className="text-sm font-medium">
                 Work details for {submitLead?.name} (optional)

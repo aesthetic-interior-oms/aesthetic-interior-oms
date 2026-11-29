@@ -83,7 +83,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
     {
       id: 'admin-overview',
       label: 'Overview',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         {
           icon: LayoutDashboard,
@@ -110,7 +110,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
     {
       id: 'admin-accounts',
       label: 'Accounts',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         {
           icon: LayoutDashboard,
@@ -174,7 +174,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
     {
       id: 'admin-front-team',
       label: 'Front team',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         { icon: Calendar, label: 'Visits', href: '/crm/admin/visits' },
         { icon: ClipboardList, label: 'Visit Queue', href: '/crm/admin/queue' },
@@ -188,7 +188,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
     {
       id: 'admin-partial-team',
       label: 'Partial Team',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         { icon: ClipboardList, label: 'Partial Leads', href: '/crm/admin/partial-leads' },
         { icon: ClipboardList, label: 'Partial Visits', href: '/visit-team/partial-visits' },
@@ -218,7 +218,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
     {
       id: 'admin-senior-crm',
       label: 'Senior CRM',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         {
           icon: CalendarClock,
@@ -278,9 +278,26 @@ const navigationGroups: Record<string, NavGroup[]> = {
       ],
     },
     {
+      id: 'admin-quotation',
+      label: 'Quotation Department',
+      defaultOpen: false,
+      items: [
+        {
+          icon: FolderKanban,
+          label: 'Quotation Department',
+          href: '/quotation-team/department',
+        },
+        {
+          icon: LayoutDashboard,
+          label: 'Quotation Dashboard',
+          href: '/quotation-team/dashboard',
+        },
+      ],
+    },
+    {
       id: 'admin-boq',
       label: 'BOQ Department',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         {
           icon: LayoutDashboard,
@@ -302,7 +319,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
     {
       id: 'admin-procurement',
       label: 'Procurement Department',
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         {
           icon: LayoutDashboard,
@@ -660,6 +677,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
           href: '/quotation-team/assigned-task',
         },
         { icon: ListTodo, label: 'My Work', href: '/quotation-team/my-work' },
+        { icon: FolderKanban, label: 'Department', href: '/quotation-team/department' },
         {
           icon: FlaskConical,
           label: 'Playground',

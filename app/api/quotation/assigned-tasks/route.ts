@@ -161,6 +161,24 @@ export async function GET(request: Request) {
             },
           },
         },
+        quotationWorkSubmissions: {
+          where: { department: LeadAssignmentDepartment.QUOTATION },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            versionNumber: true,
+            versionName: true,
+            note: true,
+            isPostAgreement: true,
+            grandTotal: true,
+            productCount: true,
+            changesSummary: true,
+            quotationType: true,
+            createdAt: true,
+            submittedBy: { select: { id: true, fullName: true } },
+            files: { select: { id: true, fileName: true, url: true, fileType: true, sizeBytes: true } },
+          },
+        },
       },
       orderBy: { updated_at: 'desc' },
     })
@@ -240,15 +258,22 @@ export async function GET(request: Request) {
         canSubmit:
           isPostAgreementStage ||
           lead.subStatus === LeadSubStatus.QUOTATION_WORKING,
-        nextVersionNumber: lead.cadWorkSubmissions.length + 1,
-        quotationSubmissions: lead.cadWorkSubmissions.map((sub) => ({
+        nextVersionNumber: Math.max(lead.cadWorkSubmissions.length, (lead as any).quotationWorkSubmissions?.length ?? 0) + 1,
+        quotationSubmissions: ((lead as any).quotationWorkSubmissions?.length > 0
+          ? (lead as any).quotationWorkSubmissions
+          : lead.cadWorkSubmissions
+        ).map((sub: any) => ({
           id: sub.id,
           versionNumber: sub.versionNumber,
           versionName: sub.versionName,
           note: sub.note,
-          createdAt: sub.createdAt.toISOString(),
+          isPostAgreement: sub.isPostAgreement ?? null,
+          grandTotal: sub.grandTotal ?? null,
+          productCount: sub.productCount ?? null,
+          changesSummary: sub.changesSummary ?? null,
+          createdAt: sub.createdAt instanceof Date ? sub.createdAt.toISOString() : sub.createdAt,
           submittedBy: sub.submittedBy ? { id: sub.submittedBy.id, fullName: sub.submittedBy.fullName } : null,
-          files: sub.files.map((f) => ({
+          files: (sub.files ?? []).map((f: any) => ({
             id: f.id,
             fileName: f.fileName,
             url: f.url,

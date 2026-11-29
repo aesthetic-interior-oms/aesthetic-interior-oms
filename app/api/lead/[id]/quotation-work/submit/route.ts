@@ -37,7 +37,142 @@ type SubmitQuotationBody = {
   files?: unknown;
   budget?: unknown;
   quotationType?: unknown;
+  versionName?: unknown;        // NEW: user-provided or suggested name
+  contentSnapshot?: unknown;    // NEW: full quotation JSON for snapshotting
 };
+
+// ─── Types for quotation content snapshot ────────────────────────────────────
+
+type LineItem = {
+  id?: string;
+  name?: string;
+  description?: string;
+  quantity?: number;
+  unitPrice?: number;
+  total?: number;
+};
+
+type QuotationArea = {
+  lineItems?: LineItem[];
+};
+
+type QuotationSection = {
+  areas?: QuotationArea[];
+};
+
+type QuotationDraftContent = {
+  sections?: QuotationSection[];
+};
+
+type ChangesSummary = {
+  added: { name: string }[];
+  removed: { name: string }[];
+  modified: { name: string; field: string; oldValue: unknown; newValue: unknown }[];
+  totalDiff: number;
+  productCountDiff: number;
+};
+
+function extractLineItems(snapshot: unknown): LineItem[] {
+  if (!snapshot || typeof snapshot !== "object") return [];
+  const content = snapshot as QuotationDraftContent;
+  const items: LineItem[] = [];
+  for (const section of content.sections ?? []) {
+    for (const area of section.areas ?? []) {
+      for (const item of area.lineItems ?? []) {
+        items.push(item);
+      }
+    }
+  }
+  return items;
+}
+
+function computeChangesSummary(
+  current: unknown,
+  previous: unknown,
+): ChangesSummary {
+  const currentItems = extractLineItems(current);
+  const previousItems = extractLineItems(previous);
+
+  const previousById = new Map<string, LineItem>();
+  const previousByName = new Map<string, LineItem>();
+  for (const item of previousItems) {
+    if (item.id) previousById.set(item.id, item);
+    if (item.name) previousByName.set(item.name, item);
+  }
+
+  const currentById = new Map<string, LineItem>();
+  const currentByName = new Map<string, LineItem>();
+  for (const item of currentItems) {
+    if (item.id) currentById.set(item.id, item);
+    if (item.name) currentByName.set(item.name, item);
+  }
+
+  const added: { name: string }[] = [];
+  const removed: { name: string }[] = [];
+  const modified: { name: string; field: string; oldValue: unknown; newValue: unknown }[] = [];
+
+  for (const item of currentItems) {
+    const prev = (item.id && previousById.get(item.id)) ||
+                 (item.name && previousByName.get(item.name)) ||
+                 null;
+    if (!prev) {
+      added.push({ name: item.name ?? "Unnamed item" });
+    } else {
+      if (item.quantity !== prev.quantity) {
+        modified.push({ name: item.name ?? "Unnamed item", field: "quantity", oldValue: prev.quantity, newValue: item.quantity });
+      }
+      if (item.unitPrice !== prev.unitPrice) {
+        modified.push({ name: item.name ?? "Unnamed item", field: "unitPrice", oldValue: prev.unitPrice, newValue: item.unitPrice });
+      }
+    }
+  }
+
+  for (const item of previousItems) {
+    const curr = (item.id && currentById.get(item.id)) ||
+                 (item.name && currentByName.get(item.name)) ||
+                 null;
+    if (!curr) {
+      removed.push({ name: item.name ?? "Unnamed item" });
+    }
+  }
+
+  const currentTotal = currentItems.reduce((sum, i) => sum + (i.total ?? 0), 0);
+  const previousTotal = previousItems.reduce((sum, i) => sum + (i.total ?? 0), 0);
+
+  return {
+    added,
+    removed,
+    modified,
+    totalDiff: currentTotal - previousTotal,
+    productCountDiff: currentItems.length - previousItems.length,
+  };
+}
+
+function suggestVersionName(
+  changes: ChangesSummary,
+  versionNumber: number,
+  isPostAgreement: boolean,
+): string {
+  const { added, removed, modified } = changes;
+  const totalChanges = added.length + removed.length + modified.length;
+
+  if (versionNumber === 1 && totalChanges === 0) {
+    return "Initial Quotation";
+  }
+
+  const parts: string[] = [];
+  if (added.length > 0) parts.push(`Added ${added.length} item${added.length !== 1 ? "s" : ""}`);
+  if (removed.length > 0) parts.push(`Removed ${removed.length} item${removed.length !== 1 ? "s" : ""}`);
+
+  const priceChanges = modified.filter((m) => m.field === "unitPrice").length;
+  const qtyChanges = modified.filter((m) => m.field === "quantity").length;
+  if (priceChanges > 0) parts.push(`Modified ${priceChanges} price${priceChanges !== 1 ? "s" : ""}`);
+  if (qtyChanges > 0) parts.push(`Updated ${qtyChanges} quantity${qtyChanges !== 1 ? "s" : ""}`);
+
+  if (parts.length > 0) return parts.join(", ");
+  if (isPostAgreement) return `Post-Agreement Revision ${versionNumber}`;
+  return `Quotation Version ${versionNumber}`;
+}
 
 type UploadedQuotationFileMeta = {
   url: string;
@@ -122,6 +257,13 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const note = toOptionalString(body.note);
     const budget = toOptionalNumber(body.budget);
     const quotationType = toQuotationType(body.quotationType);
+    const userVersionName = toOptionalString(body.versionName);
+    const contentSnapshot: unknown =
+      body.contentSnapshot !== null &&
+      body.contentSnapshot !== undefined &&
+      typeof body.contentSnapshot === "object"
+        ? body.contentSnapshot
+        : null;
     const requestedFiles = Array.isArray(body.files) ? body.files : [];
     const uploadedFiles = requestedFiles
       .map((item) => toUploadedQuotationFileMeta(item))
@@ -208,23 +350,61 @@ export async function POST(request: NextRequest, context: RouteContext) {
         actorUserId: authResult.actorUserId,
       });
 
-      const existingQuotationCount = await tx.cadWorkSubmission.count({
+      // Count from BOTH legacy (cadWorkSubmission) and new (quotationWorkSubmission)
+      const existingLegacyCount = await tx.cadWorkSubmission.count({
         where: {
           leadId: lead.id,
           department: LeadAssignmentDepartment.QUOTATION,
         },
       });
-      const versionNumber = existingQuotationCount + 1;
+      const existingNewCount = await tx.quotationWorkSubmission.count({
+        where: {
+          leadId: lead.id,
+          department: LeadAssignmentDepartment.QUOTATION,
+        },
+      });
+      const versionNumber = Math.max(existingLegacyCount, existingNewCount) + 1;
 
+      // ── Compute content metrics & changes summary ─────────────────────────
+      const currentItems = extractLineItems(contentSnapshot);
+      const grandTotal = currentItems.reduce((sum, i) => sum + (i.total ?? 0), 0);
+      const productCount = currentItems.length;
+
+      // Load previous snapshot for diff
+      const previousSubmission = await tx.quotationWorkSubmission.findFirst({
+        where: {
+          leadId: lead.id,
+          department: LeadAssignmentDepartment.QUOTATION,
+        },
+        orderBy: { createdAt: "desc" },
+        select: { contentSnapshot: true, grandTotal: true, productCount: true },
+      });
+
+      const changesSummary = previousSubmission?.contentSnapshot
+        ? computeChangesSummary(contentSnapshot, previousSubmission.contentSnapshot)
+        : contentSnapshot
+          ? computeChangesSummary(contentSnapshot, null)
+          : null;
+
+      // ── Determine final version name ──────────────────────────────────────
+      const resolvedVersionName =
+        userVersionName ||
+        (changesSummary
+          ? suggestVersionName(changesSummary, versionNumber, isPostAgreement)
+          : isPostAgreement
+            ? `Post-Agreement Revision ${versionNumber}`
+            : versionNumber === 1
+              ? "Initial Quotation"
+              : `Quotation Version ${versionNumber}`);
+
+      // ── Create legacy CadWorkSubmission (backward compat) ─────────────────
       const submission = await tx.cadWorkSubmission.create({
         data: {
           leadId: lead.id,
           submittedById: authResult.actorUserId,
           department: LeadAssignmentDepartment.QUOTATION,
           versionNumber,
-          versionName: isPostAgreement
-            ? `Quotation Revision ${versionNumber}`
-            : `Quotation Version ${versionNumber}`,
+          versionName: resolvedVersionName,
           note: note ?? null,
           ...(uploadedFiles.length > 0
             ? {
@@ -241,6 +421,36 @@ export async function POST(request: NextRequest, context: RouteContext) {
             : {}),
         },
         select: { id: true },
+      });
+
+      // ── Create new QuotationWorkSubmission (rich snapshot) ────────────────
+      await tx.quotationWorkSubmission.create({
+        data: {
+          leadId: lead.id,
+          submittedById: authResult.actorUserId,
+          department: LeadAssignmentDepartment.QUOTATION,
+          versionNumber,
+          versionName: resolvedVersionName,
+          note: note ?? null,
+          isPostAgreement,
+          contentSnapshot: contentSnapshot as any ?? undefined,
+          grandTotal: grandTotal > 0 ? grandTotal : (budget ?? 0),
+          productCount,
+          changesSummary: changesSummary as any ?? undefined,
+          quotationType: quotationType ?? null,
+          ...(uploadedFiles.length > 0
+            ? {
+                files: {
+                  create: uploadedFiles.map((file) => ({
+                    url: file.url,
+                    fileName: file.fileName,
+                    fileType: file.fileType,
+                    sizeBytes: file.sizeBytes,
+                  })),
+                },
+              }
+            : {}),
+        },
       });
 
       await tx.leadPhaseTask.updateMany({

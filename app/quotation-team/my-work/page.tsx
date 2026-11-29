@@ -92,6 +92,15 @@ type TaskLead = {
     versionNumber: number;
     versionName: string;
     note: string | null;
+    isPostAgreement?: boolean | null;
+    grandTotal?: number | null;
+    productCount?: number | null;
+    changesSummary?: {
+      added?: { name: string }[];
+      removed?: { name: string }[];
+      modified?: { name: string; field: string; oldValue: unknown; newValue: unknown }[];
+      totalDiff?: number;
+    } | null;
     createdAt: string;
     submittedBy: { id: string; fullName: string } | null;
     files: Array<{
@@ -1195,6 +1204,27 @@ function ProjectFileCard({
                     {sub.submittedBy && (
                       <p className="text-[10px] text-muted-foreground">
                         By: {sub.submittedBy.fullName}
+                      </p>
+                    )}
+                    {((sub.grandTotal ?? 0) > 0 || (sub.productCount ?? 0) > 0) && (
+                      <div className="flex items-center gap-2 text-[10px] text-foreground/80 font-medium">
+                        {(sub.grandTotal ?? 0) > 0 && (
+                          <span>৳ {Number(sub.grandTotal).toLocaleString("en-BD")}</span>
+                        )}
+                        {(sub.productCount ?? 0) > 0 && (
+                          <span>• {sub.productCount} product{sub.productCount !== 1 ? "s" : ""}</span>
+                        )}
+                      </div>
+                    )}
+                    {sub.changesSummary && (
+                      <p className="text-[10px] text-muted-foreground italic">
+                        {[
+                          (sub.changesSummary.added?.length ?? 0) > 0 && `+${sub.changesSummary.added!.length} added`,
+                          (sub.changesSummary.removed?.length ?? 0) > 0 && `-${sub.changesSummary.removed!.length} removed`,
+                          (sub.changesSummary.modified?.length ?? 0) > 0 && `~${sub.changesSummary.modified!.length} modified`,
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
                       </p>
                     )}
                     {sub.note && (

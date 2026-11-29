@@ -65,6 +65,7 @@ model Lead {
   purchaseOrders         PurchaseOrder[]
   siteWorkRequests       LeadSiteWorkRequest[]
   siteItemCompletionRequests SiteItemCompletionRequest[]
+  quotationWorkSubmissions   QuotationWorkSubmission[]
 
   @@index([assignedTo])
   @@index([primaryOwnerUserId])
@@ -235,6 +236,7 @@ model User {
   purchaseOrdersRejected     PurchaseOrder[]  @relation("PurchaseOrderRejectedBy")
   siteItemCompletionRequested SiteItemCompletionRequest[] @relation("SiteItemCompletionRequestedBy")
   siteItemCompletionReviewed  SiteItemCompletionRequest[] @relation("SiteItemCompletionReviewedBy")
+  quotationWorkSubmissions    QuotationWorkSubmission[]   @relation("QuotationWorkSubmittedBy")
 }
 
 model DeviceToken {
@@ -548,6 +550,47 @@ model CadWorkSubmissionFile {
 
   @@index([submissionId])
   @@index([cadFileType])
+}
+
+model QuotationWorkSubmission {
+  id              String   @id @default(cuid())
+  leadId          String
+  submittedById   String
+  versionNumber   Int      @default(1)
+  versionName     String
+  note            String?
+  isPostAgreement Boolean  @default(false)
+  contentSnapshot Json?    // Full quotation JSON snapshot at time of submission
+  grandTotal      Float    @default(0)
+  productCount    Int      @default(0)
+  changesSummary  Json?    // Structured diff vs previous version: { added: [], removed: [], modified: [], totalDiff: number }
+  quotationType   String?
+  department      LeadAssignmentDepartment @default(QUOTATION)
+  submittedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  lead            Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  submittedBy     User     @relation("QuotationWorkSubmittedBy", fields: [submittedById], references: [id], onDelete: Cascade)
+  files           QuotationWorkSubmissionFile[]
+
+  @@index([leadId])
+  @@index([submittedById])
+  @@index([submittedAt])
+  @@index([isPostAgreement])
+  @@index([department])
+}
+
+model QuotationWorkSubmissionFile {
+  id           String                   @id @default(cuid())
+  submissionId String
+  url          String
+  fileName     String
+  fileType     String
+  sizeBytes    Int?
+  createdAt    DateTime                 @default(now())
+  submission   QuotationWorkSubmission  @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
 }
 
 enum VisitType {
