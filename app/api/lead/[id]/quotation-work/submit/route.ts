@@ -440,6 +440,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
         select: { id: true },
       });
 
+      // ── Role-based approval workflow for post-agreement submissions ───────
+      const submittedByRole = isPc ? "PC" : isAdminOrSr ? "ADMIN" : "QT";
+      const approvalStatus = isPostAgreement
+        ? submittedByRole === "QT"
+          ? "PENDING_PC_REVIEW"
+          : "FORWARDED_TO_ACCOUNTS"
+        : "APPROVED";
+      const forwardedToAccountsAt =
+        isPostAgreement && submittedByRole !== "QT" ? now : null;
+
       // ── Create new QuotationWorkSubmission (rich snapshot) ────────────────
       const createdVersion = await tx.quotationWorkSubmission.create({
         data: {
@@ -450,6 +460,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
           versionName: resolvedVersionName,
           note: note ?? null,
           isPostAgreement,
+          approvalStatus,
+          submittedByRole,
+          forwardedToAccountsAt,
           contentSnapshot: (contentSnapshot as any) ?? undefined,
           grandTotal: grandTotal > 0 ? grandTotal : (budget ?? 0),
           productCount,
@@ -476,6 +489,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
           productCount: true,
           changesSummary: true,
           isPostAgreement: true,
+          approvalStatus: true,
+          submittedByRole: true,
+          forwardedToAccountsAt: true,
           createdAt: true,
         },
       });

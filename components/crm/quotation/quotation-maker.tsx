@@ -17,6 +17,7 @@ import {
   GripVertical,
   History,
   Loader2,
+  Lock,
   Plus,
   Printer,
   Save,
@@ -146,6 +147,8 @@ type DraftResponse = {
   templates?: TemplateOption[]
   fullTemplates?: Array<Record<string, unknown>>
   canEdit: boolean
+  isPostAgreement?: boolean
+  protectedItemIds?: string[]
 }
 
 function formatCurrency(value: number) {
@@ -228,6 +231,8 @@ export function QuotationMaker({
   const [submitVersionName, setSubmitVersionName] = useState('')
   const [submitVersionNote, setSubmitVersionNote] = useState('')
   const [submittingNewVersion, setSubmittingNewVersion] = useState(false)
+  const [isPostAgreement, setIsPostAgreement] = useState(false)
+  const [protectedItemIds, setProtectedItemIds] = useState<Set<string>>(new Set())
 
   // Short versions for Import modal
   const [shortVersionsList, setShortVersionsList] = useState<VersionSummary[]>([])
@@ -594,6 +599,10 @@ export function QuotationMaker({
 
       const data = payload.data as DraftResponse
       setCanEdit(Boolean(data.canEdit))
+      setIsPostAgreement(Boolean(data.isPostAgreement))
+      setProtectedItemIds(
+        new Set(Array.isArray(data.protectedItemIds) ? data.protectedItemIds : []),
+      )
       if (Array.isArray(data.templates)) setTemplates(data.templates)
       if (Array.isArray(data.fullTemplates)) setFullTemplates(data.fullTemplates)
       if (Array.isArray(data.availableSlots)) {
@@ -936,6 +945,12 @@ export function QuotationMaker({
   }
 
   const removeLine = (lineId: string) => {
+    if (isPostAgreement && protectedItemIds.has(lineId)) {
+      toast.error(
+        'Existing Agreement Quotation products cannot be permanently deleted. Uncheck the item to disable it instead.',
+      )
+      return
+    }
     setContent((prev) =>
       prev
         ? normalizeQuotationContent({
@@ -1967,6 +1982,7 @@ return (
                                 lineNeedsManualPrice={lineNeedsManualPrice}
                                 dndSensors={dndSensors}
                                 reorderLines={reorderFloorLines}
+                                protectedItemIds={isPostAgreement ? protectedItemIds : undefined}
                               />
                             )
                           })}
@@ -2751,9 +2767,10 @@ type SortableRowProps = {
   removeLine: (id: string) => void
   onCopyLine?: (line: QuotationLineItem) => void
   lineNeedsManualPrice: (line: QuotationLineItem) => boolean
+  isProtectedAgreementItem?: boolean
 }
 
-function SortableRow({ line, lineIndex, slNumber, isPkg, canEdit, updateLineItem, removeLine, onCopyLine, lineNeedsManualPrice }: SortableRowProps) {
+function SortableRow({ line, lineIndex, slNumber, isPkg, canEdit, updateLineItem, removeLine, onCopyLine, lineNeedsManualPrice, isProtectedAgreementItem }: SortableRowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: line.id })
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -3006,10 +3023,18 @@ function SortableRow({ line, lineIndex, slNumber, isPkg, canEdit, updateLineItem
               <Copy className="h-4 w-4" />
             </Button>
           )}
-          {canEdit && (
+          {canEdit && !isProtectedAgreementItem && (
             <Button type="button" size="icon" variant="ghost" onClick={() => removeLine(line.id)}>
               <Trash2 className="h-4 w-4" />
             </Button>
+          )}
+          {canEdit && isProtectedAgreementItem && (
+            <span
+              className="inline-flex h-8 w-8 items-center justify-center text-amber-600/80"
+              title="Existing Agreement Quotation product — permanent deletion is blocked. Uncheck to disable."
+            >
+              <Lock className="h-3.5 w-3.5" />
+            </span>
           )}
         </div>
       </td>
@@ -3039,6 +3064,7 @@ type SortableDetailAreaCardProps = {
   lineNeedsManualPrice: (line: QuotationLineItem) => boolean
   dndSensors: ReturnType<typeof useSensors>
   reorderLines: (floorId: string, areaId: string | null, event: DragEndEvent) => void
+  protectedItemIds?: Set<string>
 }
 
 function SortableDetailAreaCard({
@@ -3063,6 +3089,7 @@ function SortableDetailAreaCard({
   lineNeedsManualPrice,
   dndSensors,
   reorderLines,
+  protectedItemIds,
 }: SortableDetailAreaCardProps) {
   const isGeneral = area.id.startsWith('general-')
   const isFE = area.id.startsWith('fe-')
@@ -3252,6 +3279,7 @@ function SortableDetailAreaCard({
                           removeLine={removeLine}
                           onCopyLine={onCopyLine}
                           lineNeedsManualPrice={lineNeedsManualPrice}
+                          isProtectedAgreementItem={Boolean(protectedItemIds?.has(line.id))}
                         />
                       ))}
                     </tbody>

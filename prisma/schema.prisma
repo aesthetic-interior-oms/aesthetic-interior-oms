@@ -566,6 +566,9 @@ model QuotationWorkSubmission {
   note            String?
   isPostAgreement       Boolean  @default(false)
   isActiveAgreement     Boolean  @default(false)
+  approvalStatus        String   @default("APPROVED") // PENDING_PC_REVIEW | PC_APPROVED | FORWARDED_TO_ACCOUNTS | REJECTED
+  submittedByRole       String?  // QT | PC | ADMIN
+  forwardedToAccountsAt DateTime?
   promotedToAgreementAt DateTime?
   promotedById          String?
   contentSnapshot       Json?    // Full quotation JSON snapshot at time of submission
@@ -1801,6 +1804,9 @@ model MaterialRequisitionItem {
   responsibleUserId   String?
   appliedAt           DateTime?
   appliedById         String?
+  isQuotationDisabled Boolean                 @default(false)
+  quotationDisabledAt DateTime?
+  quotationDisabledNote String?
 
   requisition         MaterialRequisition     @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
   stockItem           StockItem?              @relation(fields: [stockItemId], references: [id])

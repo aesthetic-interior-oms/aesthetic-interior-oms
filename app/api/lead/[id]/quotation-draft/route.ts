@@ -37,6 +37,7 @@ import {
   resolveQuotationDocumentType,
   type QuotationStoredContent,
 } from '@/lib/quotation-document'
+import { extractQuotationItems } from '@/lib/quotation-version-impact'
 import type {
   ShortQuotationContent,
   ShortQuotationFloor,
@@ -505,6 +506,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
         location: true,
         stage: true,
         subStatus: true,
+        agreementType: true,
+        activeAgreementSubmissionId: true,
         visits: {
           orderBy: { scheduledAt: 'desc' },
           take: 1,
@@ -687,6 +690,45 @@ export async function GET(request: NextRequest, context: RouteContext) {
       }
     }
 
+    const POST_AGREEMENT_STAGES = new Set([
+      'CONVERSION',
+      'PROJECT_SETUP',
+      'MATERIAL_PLANNING',
+      'PROCUREMENT',
+      'SITE_EXECUTION',
+      'QUALITY_CHECK',
+      'HANDOVER',
+    ])
+    const isPostAgreement =
+      POST_AGREEMENT_STAGES.has(lead.stage as string) ||
+      Boolean(lead.agreementType)
+
+    let protectedItemIds: string[] = []
+    if (isPostAgreement && documentType === 'detail') {
+      const activeAgreementSub = lead.activeAgreementSubmissionId
+        ? await prisma.quotationWorkSubmission.findFirst({
+            where: { id: lead.activeAgreementSubmissionId, leadId: lead.id },
+            select: { contentSnapshot: true },
+          })
+        : await prisma.quotationWorkSubmission.findFirst({
+            where: { leadId: lead.id, isActiveAgreement: true },
+            select: { contentSnapshot: true },
+          })
+
+      const baselineDraft =
+        lead.quotationDrafts.find((d) => d.draftKey === 'detail:slot:1') ??
+        lead.quotationDrafts.find((d) => d.draftKey === 'detail')
+
+      const sourceSnapshot =
+        activeAgreementSub?.contentSnapshot ?? baselineDraft?.content ?? null
+
+      if (sourceSnapshot) {
+        protectedItemIds = extractQuotationItems(sourceSnapshot)
+          .map((item) => item.id)
+          .filter((id): id is string => Boolean(id))
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: {
@@ -709,6 +751,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
           projectSqft: selectedDraft.projectSqft ?? projectSqft,
         },
         canEdit,
+        isPostAgreement,
+        protectedItemIds,
       },
     })
   } catch (error) {
@@ -767,6 +811,8 @@ export async function PUT(request: NextRequest, context: RouteContext) {
         id: true,
         stage: true,
         subStatus: true,
+        agreementType: true,
+        activeAgreementSubmissionId: true,
         visits: {
           orderBy: { scheduledAt: 'desc' },
           take: 1,

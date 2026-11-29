@@ -40,6 +40,9 @@ type VersionRecord = {
   note: string | null
   isPostAgreement: boolean
   isActiveAgreement: boolean
+  approvalStatus?: string
+  submittedByRole?: string | null
+  forwardedToAccountsAt?: string | null
   promotedToAgreementAt: string | null
   contentSnapshot: unknown
   grandTotal: number
@@ -303,6 +306,16 @@ export function ProductionQuotationVersionsPanel({
                         >
                           {v.isPostAgreement ? 'After Agreement' : 'Lead Stage'}
                         </Badge>
+                        {v.approvalStatus === 'PENDING_PC_REVIEW' && (
+                          <Badge className="bg-amber-500 text-white text-[10px]">
+                            Pending PC Review {v.submittedByRole === 'QT' ? '(QT Submission)' : ''}
+                          </Badge>
+                        )}
+                        {v.approvalStatus === 'FORWARDED_TO_ACCOUNTS' && (
+                          <Badge variant="outline" className="border-blue-400 text-blue-700 dark:text-blue-300 text-[10px]">
+                            Forwarded to Accounts
+                          </Badge>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -327,6 +340,11 @@ export function ProductionQuotationVersionsPanel({
                           {(cs.added?.length ?? 0) > 0 && (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 font-medium">
                               +{cs.added.length} added
+                            </span>
+                          )}
+                          {(cs.disabled?.length ?? 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-300 font-medium">
+                              {cs.disabled.length} disabled
                             </span>
                           )}
                           {(cs.removed?.length ?? 0) > 0 && (
@@ -365,7 +383,9 @@ export function ProductionQuotationVersionsPanel({
                           onClick={() => void handleOpenPromotePreview(v)}
                         >
                           <Sparkles className="h-3.5 w-3.5" />
-                          New Agreement Quotation
+                          {v.approvalStatus === 'PENDING_PC_REVIEW'
+                            ? 'Approve & Forward to Accounts'
+                            : 'New Agreement Quotation'}
                         </Button>
                       )}
                     </div>

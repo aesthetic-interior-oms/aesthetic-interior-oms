@@ -131,6 +131,8 @@ export async function GET(
                 specifications: true,
                 variantAttributes: true,
                 remarks: true,
+                isQuotationDisabled: true,
+                quotationDisabledNote: true,
               },
             },
           },

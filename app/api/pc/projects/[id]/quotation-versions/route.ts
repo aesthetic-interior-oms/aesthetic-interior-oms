@@ -72,6 +72,9 @@ export async function GET(
             note: true,
             isPostAgreement: true,
             isActiveAgreement: true,
+            approvalStatus: true,
+            submittedByRole: true,
+            forwardedToAccountsAt: true,
             promotedToAgreementAt: true,
             contentSnapshot: true,
             grandTotal: true,
@@ -128,6 +131,7 @@ export async function GET(
         activeAgreementSubmissionId: lead.activeAgreementSubmissionId,
         versions: lead.quotationWorkSubmissions.map((v) => ({
           ...v,
+          forwardedToAccountsAt: v.forwardedToAccountsAt?.toISOString() ?? null,
           promotedToAgreementAt: v.promotedToAgreementAt?.toISOString() ?? null,
           createdAt: v.createdAt.toISOString(),
         })),

@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ActivityType } from '@/generated/prisma/client'
+import { ActivityType, NotificationType } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { logActivity } from '@/lib/activity-log-service'
-import { analyzeAgreementImpact } from '@/lib/quotation-version-impact'
+import {
+  analyzeAgreementImpact,
+  syncRequisitionDisabledStatus,
+} from '@/lib/quotation-version-impact'
 
 export const runtime = 'nodejs'
 
@@ -169,15 +172,25 @@ export async function POST(
         data: { isActiveAgreement: false },
       })
 
-      // 2. Promote target submission to Active Agreement Quotation
+      // 2. Promote target submission to Active Agreement Quotation & forward to Accounts
       await tx.quotationWorkSubmission.update({
         where: { id: targetSubmission.id },
         data: {
           isActiveAgreement: true,
+          approvalStatus: 'FORWARDED_TO_ACCOUNTS',
+          forwardedToAccountsAt: now,
           promotedToAgreementAt: now,
           promotedById: authResult.actorUserId,
           impactAnalysis: impactAnalysis as any,
         },
+      })
+
+      // 2b. Sync disabled status on existing MaterialRequisitionItems (never deleting history)
+      await syncRequisitionDisabledStatus({
+        tx,
+        leadId,
+        newSnapshot: targetSubmission.contentSnapshot,
+        versionName: targetSubmission.versionName,
       })
 
       // 3. Update Lead pointers & agreementValue (preserving initialAgreementValue)
@@ -248,6 +261,30 @@ export async function POST(
         type: ActivityType.NOTE,
         description: defaultLogNote,
       })
+
+      // 7. Notify Accounts team about the New Agreement Quotation
+      const accountsUsers = await tx.user.findMany({
+        where: {
+          isActive: true,
+          userDepartments: { some: { department: { name: 'ACCOUNTS' } } },
+        },
+        select: { id: true },
+      })
+      const notifyIds = accountsUsers
+        .map((u) => u.id)
+        .filter((uid) => uid !== authResult.actorUserId)
+      if (notifyIds.length > 0) {
+        await tx.notification.createMany({
+          data: notifyIds.map((userId) => ({
+            userId,
+            leadId,
+            type: NotificationType.LEAD_ASSIGNED_TO_YOU,
+            title: 'New Agreement Quotation Forwarded to Accounts',
+            message: `${lead.name}: "${targetSubmission.versionName}" (${deltaText})`,
+            scheduledFor: now,
+          })),
+        })
+      }
 
       return {
         dryRun: false,
