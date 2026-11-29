@@ -5,6 +5,35 @@ import { RequisitionWorkCategory, RequisitionStatus, LeadSubStatus, LeadAssignme
 import type { Prisma } from '@/generated/prisma/client'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { hasBoqLeaderRole, isProjectCoordinator, canManageCeilingVendorWorkOrders } from '@/lib/boq-roles'
+import { extractQuotationItems, type AgreementImpactAnalysis } from '@/lib/quotation-version-impact'
+
+export type HistoricalRequisitionItem = {
+  id: string
+  requisitionId: string
+  requisitionNo: string
+  requisitionStatus: string
+  workCategory: string
+  materialName: string
+  specifications: string | null
+  netQuantity: number
+  finalQuantity: number
+  unit: string
+  status: string
+  purchasedQuantity: number
+  receivedQuantity: number
+  isQuotationDisabled: boolean
+  quotationDisabledNote: string | null
+  createdAt: string
+}
+
+export type AgreementSyncMeta = {
+  hasActiveAgreementSubmission: boolean
+  activeAgreementVersionName: string | null
+  disabledItemIds: string[]
+  disabledItemNotes: Record<string, string>
+  newlyAddedItemIds: string[]
+  historicalItemsByLineItemId: Record<string, HistoricalRequisitionItem[]>
+}
 
 type RequisitionVariantAttributes = Record<string, string | number | boolean | null | undefined>
 
@@ -279,6 +308,109 @@ export async function getLeadRequisitionData(
 
     const detailQuotation = lead.quotationDrafts[0] || null
 
+    // Load active Agreement Quotation submission (if any) so Requisition Builder stays synced
+    const activeAgreementSubmission = lead.activeAgreementSubmissionId
+      ? await prisma.quotationWorkSubmission.findFirst({
+          where: { id: lead.activeAgreementSubmissionId, leadId },
+          select: {
+            id: true,
+            versionName: true,
+            contentSnapshot: true,
+            impactAnalysis: true,
+          },
+        })
+      : await prisma.quotationWorkSubmission.findFirst({
+          where: { leadId, isActiveAgreement: true },
+          orderBy: { promotedToAgreementAt: 'desc' },
+          select: {
+            id: true,
+            versionName: true,
+            contentSnapshot: true,
+            impactAnalysis: true,
+          },
+        })
+
+    const effectiveQuotationContent =
+      activeAgreementSubmission?.contentSnapshot ?? detailQuotation?.content ?? null
+
+    // Build cross-batch historical requisition map and disabled/newly-added sync metadata
+    const disabledItemIdSet = new Set<string>()
+    const disabledItemNotes: Record<string, string> = {}
+    const historicalItemsByLineItemId: Record<string, HistoricalRequisitionItem[]> = {}
+
+    for (const req of lead.materialRequisitions) {
+      for (const item of req.items) {
+        if (item.quotationLineItemId) {
+          if (!historicalItemsByLineItemId[item.quotationLineItemId]) {
+            historicalItemsByLineItemId[item.quotationLineItemId] = []
+          }
+          historicalItemsByLineItemId[item.quotationLineItemId].push({
+            id: item.id,
+            requisitionId: req.id,
+            requisitionNo: req.requisitionNo,
+            requisitionStatus: req.status,
+            workCategory: item.workCategory,
+            materialName: item.materialName,
+            specifications: item.specifications ?? null,
+            netQuantity: Number(item.netQuantity ?? 0),
+            finalQuantity: Number(item.finalQuantity ?? 0),
+            unit: item.unit,
+            status: item.status,
+            purchasedQuantity: Number(item.purchasedQuantity ?? 0),
+            receivedQuantity: Number(item.receivedQuantity ?? 0),
+            isQuotationDisabled: Boolean(item.isQuotationDisabled),
+            quotationDisabledNote: item.quotationDisabledNote ?? null,
+            createdAt: req.createdAt.toISOString(),
+          })
+          if (item.isQuotationDisabled) {
+            disabledItemIdSet.add(item.quotationLineItemId)
+            if (item.quotationDisabledNote && !disabledItemNotes[item.quotationLineItemId]) {
+              disabledItemNotes[item.quotationLineItemId] = item.quotationDisabledNote
+            }
+          }
+        }
+      }
+    }
+
+    const extractedSnapshotItems = extractQuotationItems(effectiveQuotationContent)
+    for (const snapItem of extractedSnapshotItems) {
+      if (!snapItem.included && snapItem.id) {
+        disabledItemIdSet.add(snapItem.id)
+        if (!disabledItemNotes[snapItem.id] && activeAgreementSubmission?.versionName) {
+          disabledItemNotes[snapItem.id] = `Disabled in Agreement Quotation "${activeAgreementSubmission.versionName}"`
+        }
+      }
+    }
+
+    const newlyAddedItemIdSet = new Set<string>()
+    const impact = activeAgreementSubmission?.impactAnalysis as AgreementImpactAnalysis | null | undefined
+    if (impact?.diff?.added && (impact.diff.previousCount ?? 0) > 0) {
+      const addedIds = new Set(
+        impact.diff.added.map((a) => a.id).filter((id): id is string => Boolean(id)),
+      )
+      const addedNames = new Set(
+        impact.diff.added.map((a) => a.name.trim().toLowerCase()).filter(Boolean),
+      )
+      for (const snapItem of extractedSnapshotItems) {
+        if (!snapItem.included || !snapItem.id) continue
+        if (
+          addedIds.has(snapItem.id) ||
+          addedNames.has(snapItem.name.trim().toLowerCase())
+        ) {
+          newlyAddedItemIdSet.add(snapItem.id)
+        }
+      }
+    }
+
+    const agreementSyncMeta: AgreementSyncMeta = {
+      hasActiveAgreementSubmission: Boolean(activeAgreementSubmission),
+      activeAgreementVersionName: activeAgreementSubmission?.versionName ?? null,
+      disabledItemIds: Array.from(disabledItemIdSet),
+      disabledItemNotes,
+      newlyAddedItemIds: Array.from(newlyAddedItemIdSet),
+      historicalItemsByLineItemId,
+    }
+
     const allRequisitions = lead.materialRequisitions.map((r) => ({
       id: r.id,
       requisitionNo: r.requisitionNo,
@@ -392,15 +524,16 @@ export async function getLeadRequisitionData(
         stage: lead.stage,
         subStatus: lead.subStatus,
       },
-      detailQuotation: detailQuotation
+      detailQuotation: detailQuotation || effectiveQuotationContent
         ? {
-            id: detailQuotation.id,
-            grandTotal: detailQuotation.grandTotal,
-            projectSqft: detailQuotation.projectSqft,
-            status: detailQuotation.status,
-            content: detailQuotation.content,
+            id: detailQuotation?.id ?? activeAgreementSubmission?.id ?? 'agreement-snapshot',
+            grandTotal: detailQuotation?.grandTotal ?? 0,
+            projectSqft: detailQuotation?.projectSqft ?? null,
+            status: detailQuotation?.status ?? 'APPROVED',
+            content: effectiveQuotationContent,
           }
         : null,
+      agreementSyncMeta,
       requisition: activeRequisition
         ? {
             id: activeRequisition.id,
@@ -525,12 +658,15 @@ export async function saveMaterialRequisition(input: {
             ...(input.status === 'SUBMITTED' ? { rejectionReason: null } : {}),
           },
         })
-        // Preserve materials that are already PURCHASED (or DELIVERED/APPLIED/STORED) so BOQ cannot modify or delete them
+        // Preserve materials that are already PURCHASED (or DELIVERED/APPLIED/STORED) or disabled in Agreement Quotation so BOQ cannot modify or delete them
         const lockedStatuses = ['PURCHASED', 'DELIVERED', 'APPLIED', 'STORED'] as const
         lockedItems = await prisma.materialRequisitionItem.findMany({
           where: {
             requisitionId: targetRequisition.id,
-            status: { in: [...lockedStatuses] },
+            OR: [
+              { status: { in: [...lockedStatuses] } },
+              { isQuotationDisabled: true },
+            ],
           },
           select: {
             materialName: true,
@@ -539,11 +675,12 @@ export async function saveMaterialRequisition(input: {
           },
         })
 
-        // Clear only unlocked items
+        // Clear only unlocked & active items
         await prisma.materialRequisitionItem.deleteMany({
           where: {
             requisitionId: targetRequisition.id,
             status: { notIn: [...lockedStatuses] },
+            isQuotationDisabled: false,
           },
         })
         requisitionId = targetRequisition.id
@@ -592,7 +729,19 @@ export async function saveMaterialRequisition(input: {
       }
     }
 
-    // Insert unlocked line items (skipping any locked PURCHASED+ items that were preserved)
+    // Block adding new requisition rows for products disabled in the active Agreement Quotation
+    const activeAgreementForSave = await prisma.quotationWorkSubmission.findFirst({
+      where: { leadId: input.leadId, isActiveAgreement: true },
+      orderBy: { promotedToAgreementAt: 'desc' },
+      select: { contentSnapshot: true },
+    })
+    const disabledSnapshotLineIds = new Set(
+      extractQuotationItems(activeAgreementForSave?.contentSnapshot)
+        .filter((i) => !i.included && i.id)
+        .map((i) => i.id as string),
+    )
+
+    // Insert unlocked line items (skipping any locked PURCHASED+ / disabled items that were preserved)
     const lockedKeys = new Set(
       lockedItems.map(
         (li) => `${li.workCategory}::${li.materialName}::${li.quotationLineItemId ?? ''}`,
@@ -600,6 +749,7 @@ export async function saveMaterialRequisition(input: {
     )
     const itemsToInsert = input.items.filter(
       (item) =>
+        !(item.quotationLineItemId && disabledSnapshotLineIds.has(item.quotationLineItemId)) &&
         !lockedKeys.has(
           `${item.workCategory}::${item.materialName}::${item.quotationLineItemId ?? ''}`,
         ),

@@ -57,6 +57,7 @@ export const SectionBlock = memo(function SectionBlock({
   prelaminatedOptions,
   hplBrands,
   docuOptions,
+  readOnly = false,
 }: {
   section: CardSection
   rows: RequisitionItemInput[]
@@ -84,6 +85,7 @@ export const SectionBlock = memo(function SectionBlock({
   prelaminatedOptions?: string[]
   hplBrands?: string[]
   docuOptions?: string[]
+  readOnly?: boolean
 }) {
   const viewMode = getViewModeForSection(section)
   const isHardwareSection = section.wallPanelingSubType === 'SCREWS_FASTENERS' || section.wallPanelingSubType === 'NAILS_PINS' || section.wallPanelingSubType === 'ADHESIVES'
@@ -179,7 +181,7 @@ export const SectionBlock = memo(function SectionBlock({
 
           {/* Right: Paste, Row count & Remove */}
           <div className="flex items-center gap-2">
-            {activeCopiedItem && onPasteItem && (
+            {!readOnly && activeCopiedItem && onPasteItem && (
               <button
                 type="button"
                 onClick={() => onPasteItem(activeCopiedItem)}
@@ -206,13 +208,15 @@ export const SectionBlock = memo(function SectionBlock({
             <span className="text-[11px] font-bold text-muted-foreground bg-background/90 px-2.5 py-1 rounded-full border border-border/70 shadow-2xs">
               {rows.length} {rows.length === 1 ? 'row' : 'rows'}
             </span>
-            <button
-              onClick={onRemove}
-              className="text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 p-1.5 rounded-md transition-colors"
-              title="Remove this section"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            {!readOnly && (
+              <button
+                onClick={onRemove}
+                className="text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 p-1.5 rounded-md transition-colors"
+                title="Remove this section"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -238,42 +242,47 @@ export const SectionBlock = memo(function SectionBlock({
               })}
             </p>
           )}
-          <MaterialRowsTable
-            rows={rows}
-            viewMode={viewMode}
-            onChange={onChange}
-            onUpdateVariant={onUpdateVariant}
-            onAddRow={onAddRow}
-            onRemoveRow={onRemoveRow}
-            onLoadPreset={section.wallPanelingSubType === 'CORE_BOARDS' ? () => onLoadPreset('CORE_BOARDS') : undefined}
-            onLoadLouverPreset={section.wallPanelingSubType === 'LOUVERS_PROFILES' ? () => onLoadPreset('LOUVERS_PROFILES') : undefined}
-            onLoadScrewPreset={section.wallPanelingSubType === 'SCREWS_FASTENERS' ? () => onLoadPreset('SCREWS_FASTENERS') : undefined}
-            onLoadNailPreset={section.wallPanelingSubType === 'NAILS_PINS' ? () => onLoadPreset('NAILS_PINS') : undefined}
-            onLoadAdhesivePreset={section.wallPanelingSubType === 'ADHESIVES' ? () => onLoadPreset('ADHESIVES') : undefined}
-            onLoadCabinetCorePreset={section.category === 'CABINETS_CLOSETS' && onLoadCabinetPreset ? () => onLoadCabinetPreset('CORE_BOARD_SPEC') : undefined}
-            onLoadCabinetHplPreset={section.category === 'CABINETS_CLOSETS' && onLoadCabinetPreset ? () => onLoadCabinetPreset('HPL_PASTING') : undefined}
-            onLoadAccessoryHardwarePreset={section.accessoriesSubType === 'HARDWARE_ACCESSORIES' && onLoadAccessoryPreset ? () => onLoadAccessoryPreset('HARDWARE_ACCESSORIES') : undefined}
-            onLoadAccessoryServicesPreset={section.accessoriesSubType === 'SERVICES_DELIVERABLES' && onLoadAccessoryPreset ? () => onLoadAccessoryPreset('SERVICES_DELIVERABLES') : undefined}
-            onLoadAppliancePreset={section.applianceSubType === 'CORE_APPLIANCES' && onLoadAppliancePreset ? () => onLoadAppliancePreset('CORE_APPLIANCES') : undefined}
-            onLoadCeilingLightingPreset={viewMode === 'CEILING_LIGHTING_SPEC' && onLoadCeilingPreset ? () => onLoadCeilingPreset('CEILING_LIGHTING') : undefined}
-            onLoadCeilingElectricalPreset={viewMode === 'CEILING_ELECTRICAL_SPEC' && onLoadCeilingPreset ? () => onLoadCeilingPreset('ELECTRICAL_DEVICES') : undefined}
-            boqSavedAccessories={boqSavedAccessories}
-            onSelectSavedAccessory={onSelectSavedAccessory}
-            onSaveNewSavedAccessory={onSaveNewSavedAccessory}
-            boqSavedAppliances={boqSavedAppliances}
-            onSelectSavedAppliance={onSelectSavedAppliance}
-            onCopyRow={onCopyRow}
-            onPasteRow={activeCopiedItem && onPasteItem ? () => onPasteItem(activeCopiedItem) : undefined}
-            hasCopiedRow={!!activeCopiedItem}
-            copiedItemName={activeCopiedName}
-            isPasteCompatible={isPasteCompatible}
-            copiedTypeLabel={copiedRowData?.typeLabel}
-            sectionTypeLabel={sectionTypeMeta.typeLabel}
-            boardOptions={boardOptions}
-            prelaminatedOptions={prelaminatedOptions}
-            hplBrands={hplBrands}
-            docuOptions={docuOptions}
-          />
+          <fieldset
+            disabled={readOnly}
+            className={readOnly ? 'min-w-0 opacity-75 pointer-events-none select-text' : 'min-w-0'}
+          >
+            <MaterialRowsTable
+              rows={rows}
+              viewMode={viewMode}
+              onChange={onChange}
+              onUpdateVariant={onUpdateVariant}
+              onAddRow={onAddRow}
+              onRemoveRow={onRemoveRow}
+              onLoadPreset={!readOnly && section.wallPanelingSubType === 'CORE_BOARDS' ? () => onLoadPreset('CORE_BOARDS') : undefined}
+              onLoadLouverPreset={!readOnly && section.wallPanelingSubType === 'LOUVERS_PROFILES' ? () => onLoadPreset('LOUVERS_PROFILES') : undefined}
+              onLoadScrewPreset={!readOnly && section.wallPanelingSubType === 'SCREWS_FASTENERS' ? () => onLoadPreset('SCREWS_FASTENERS') : undefined}
+              onLoadNailPreset={!readOnly && section.wallPanelingSubType === 'NAILS_PINS' ? () => onLoadPreset('NAILS_PINS') : undefined}
+              onLoadAdhesivePreset={!readOnly && section.wallPanelingSubType === 'ADHESIVES' ? () => onLoadPreset('ADHESIVES') : undefined}
+              onLoadCabinetCorePreset={!readOnly && section.category === 'CABINETS_CLOSETS' && onLoadCabinetPreset ? () => onLoadCabinetPreset('CORE_BOARD_SPEC') : undefined}
+              onLoadCabinetHplPreset={!readOnly && section.category === 'CABINETS_CLOSETS' && onLoadCabinetPreset ? () => onLoadCabinetPreset('HPL_PASTING') : undefined}
+              onLoadAccessoryHardwarePreset={!readOnly && section.accessoriesSubType === 'HARDWARE_ACCESSORIES' && onLoadAccessoryPreset ? () => onLoadAccessoryPreset('HARDWARE_ACCESSORIES') : undefined}
+              onLoadAccessoryServicesPreset={!readOnly && section.accessoriesSubType === 'SERVICES_DELIVERABLES' && onLoadAccessoryPreset ? () => onLoadAccessoryPreset('SERVICES_DELIVERABLES') : undefined}
+              onLoadAppliancePreset={!readOnly && section.applianceSubType === 'CORE_APPLIANCES' && onLoadAppliancePreset ? () => onLoadAppliancePreset('CORE_APPLIANCES') : undefined}
+              onLoadCeilingLightingPreset={!readOnly && viewMode === 'CEILING_LIGHTING_SPEC' && onLoadCeilingPreset ? () => onLoadCeilingPreset('CEILING_LIGHTING') : undefined}
+              onLoadCeilingElectricalPreset={!readOnly && viewMode === 'CEILING_ELECTRICAL_SPEC' && onLoadCeilingPreset ? () => onLoadCeilingPreset('ELECTRICAL_DEVICES') : undefined}
+              boqSavedAccessories={boqSavedAccessories}
+              onSelectSavedAccessory={onSelectSavedAccessory}
+              onSaveNewSavedAccessory={onSaveNewSavedAccessory}
+              boqSavedAppliances={boqSavedAppliances}
+              onSelectSavedAppliance={onSelectSavedAppliance}
+              onCopyRow={onCopyRow}
+              onPasteRow={!readOnly && activeCopiedItem && onPasteItem ? () => onPasteItem(activeCopiedItem) : undefined}
+              hasCopiedRow={!readOnly && !!activeCopiedItem}
+              copiedItemName={activeCopiedName}
+              isPasteCompatible={isPasteCompatible}
+              copiedTypeLabel={copiedRowData?.typeLabel}
+              sectionTypeLabel={sectionTypeMeta.typeLabel}
+              boardOptions={boardOptions}
+              prelaminatedOptions={prelaminatedOptions}
+              hplBrands={hplBrands}
+              docuOptions={docuOptions}
+            />
+          </fieldset>
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import type { RequisitionItemInput } from '@/lib/boq-service'
+import type { RequisitionItemInput, AgreementSyncMeta } from '@/lib/boq-service'
 import type { QuotationLineItem } from '@/lib/quotation-types'
 
 export type RequisitionWorkCategory =
@@ -240,7 +240,10 @@ export interface RequisitionBuilderProps {
   canManageCeilingWorkOrder?: boolean
   isBoqLeader?: boolean
   isPc?: boolean
+  agreementSyncMeta?: AgreementSyncMeta
 }
+
+export type QuotationProductSyncStatus = 'ACTIVE' | 'DISABLED' | 'NEW'
 
 export interface ProductSlide {
   id: string
@@ -256,6 +259,8 @@ export interface ProductSlide {
   unit?: string
   materials?: string | null
   item?: QuotationLineItem
+  quotationStatus?: QuotationProductSyncStatus
+  disabledNote?: string | null
 }
 
 export type Props = RequisitionBuilderProps

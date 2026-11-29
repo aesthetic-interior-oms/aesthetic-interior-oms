@@ -13,6 +13,7 @@ import {
   Sparkles,
   ChevronDown,
   ChevronRight,
+  Lock,
 } from 'lucide-react'
 import type {
   ProductSlide,
@@ -222,7 +223,7 @@ export function QuotationProductsDrawer({
         </div>
 
         {/* Search Input */}
-        <div className="p-3 border-b border-border/60 bg-background">
+        <div className="p-3 border-b border-border/60 bg-background space-y-2">
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <input
@@ -241,6 +242,19 @@ export function QuotationProductsDrawer({
               </button>
             )}
           </div>
+          {productSlides.some((s) => s.quotationStatus === 'NEW' || s.quotationStatus === 'DISABLED') && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-background border border-border text-foreground font-semibold">
+                <span className="w-2 h-2 rounded-full bg-primary" /> Active
+              </span>
+              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-semibold">
+                <Sparkles className="w-2.5 h-2.5" /> Newly Added ({productSlides.filter((s) => s.quotationStatus === 'NEW').length})
+              </span>
+              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-semibold">
+                <Lock className="w-2.5 h-2.5" /> Disabled ({productSlides.filter((s) => s.quotationStatus === 'DISABLED').length})
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Sub-bar: Floor Count & Collapse/Expand All */}
@@ -388,12 +402,26 @@ export function QuotationProductsDrawer({
                             <div className="p-1.5 space-y-1.5 border-t border-border/50">
                               {area.slides.map((slide) => {
                                 const isSelected = currentSlideId === slide.id
+                                const isDisabledSlide = slide.quotationStatus === 'DISABLED'
+                                const isNewSlide = slide.quotationStatus === 'NEW'
                                 const cardSections = getSectionsForCard(slide.id)
                                 const rowsCount = cardSections.reduce(
                                   (sum, s) => sum + getRowsForSection(slide.id, s.id).length,
                                   0
                                 )
                                 const isConfigured = rowsCount > 0
+
+                                const slideButtonClass = isSelected
+                                  ? isDisabledSlide
+                                    ? 'border-slate-500 bg-slate-200/80 dark:bg-slate-800/80 shadow-xs ring-1 ring-slate-400'
+                                    : isNewSlide
+                                    ? 'border-emerald-500 bg-emerald-500/15 shadow-xs ring-1 ring-emerald-500/40'
+                                    : 'border-primary bg-primary/10 shadow-xs ring-1 ring-primary/40'
+                                  : isDisabledSlide
+                                  ? 'border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900/60 text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 opacity-85'
+                                  : isNewSlide
+                                  ? 'border-emerald-400/70 dark:border-emerald-600/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-500/15 hover:border-emerald-500'
+                                  : 'border-border/60 bg-background hover:bg-muted/40 hover:border-primary/30'
 
                                 return (
                                   <button
@@ -403,11 +431,7 @@ export function QuotationProductsDrawer({
                                       onSelectSlide(slide.id)
                                       onClose()
                                     }}
-                                    className={`w-full text-left p-2.5 rounded-lg border transition-all ${
-                                      isSelected
-                                        ? 'border-primary bg-primary/10 shadow-xs ring-1 ring-primary/40'
-                                        : 'border-border/60 bg-background hover:bg-muted/40 hover:border-primary/30'
-                                    }`}
+                                    className={`w-full text-left p-2.5 rounded-lg border transition-all ${slideButtonClass}`}
                                   >
                                     <div className="flex items-start justify-between gap-2">
                                       <div className="min-w-0 flex-1">
@@ -421,6 +445,18 @@ export function QuotationProductsDrawer({
                                           >
                                             #{slide.index}
                                           </span>
+                                          {isDisabledSlide && (
+                                            <span className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700">
+                                              <Lock className="w-2.5 h-2.5" />
+                                              Disabled
+                                            </span>
+                                          )}
+                                          {isNewSlide && (
+                                            <span className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40">
+                                              <Sparkles className="w-2.5 h-2.5" />
+                                              New
+                                            </span>
+                                          )}
                                           {slide.areaName && (
                                             <span className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25">
                                               <Folder className="w-2.5 h-2.5" />

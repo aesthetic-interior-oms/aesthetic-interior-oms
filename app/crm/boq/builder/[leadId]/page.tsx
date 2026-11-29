@@ -45,6 +45,7 @@ export default async function RequisitionBuilderPage({ params, searchParams }: P
       canManageCeilingWorkOrder={data.canManageCeilingWorkOrder}
       isBoqLeader={data.isBoqLeader}
       isPc={data.isPc}
+      agreementSyncMeta={data.agreementSyncMeta}
     />
   )
 }

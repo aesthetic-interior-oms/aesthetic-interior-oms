@@ -35,6 +35,7 @@ import {
   Check,
   X,
   Truck,
+  Lock,
 } from 'lucide-react'
 import { saveMaterialRequisition, createBoqAmendment, pushPartialRequisition, RequisitionItemInput } from '@/lib/boq-service'
 import { DEFAULT_CABINET_CATALOG, getCabinetThicknessOptions } from '@/lib/boq-cabinet-catalog'
@@ -235,6 +236,7 @@ import { QuotationLineItemCard } from './sections/quotation-line-item-card'
 import { ExtraCard } from './sections/extra-card'
 import { MaterialRowsTable } from './sections/material-rows-table'
 import { SectionBlock } from './sections/section-block'
+import { DisabledProductHistoryCard } from './sections/disabled-product-history-card'
 
 interface SlideSectionItemProps {
   section: CardSection
@@ -265,6 +267,7 @@ interface SlideSectionItemProps {
   prelaminatedOptions?: string[]
   hplBrands?: string[]
   docuOptions?: string[]
+  readOnly?: boolean
 }
 
 const SlideSectionItem = memo(function SlideSectionItem({
@@ -296,6 +299,7 @@ const SlideSectionItem = memo(function SlideSectionItem({
   prelaminatedOptions,
   hplBrands,
   docuOptions,
+  readOnly = false,
 }: SlideSectionItemProps) {
   const onChange = useCallback(
     (ri: number, field: keyof RequisitionItemInput, val: RequisitionFieldValue) => {
@@ -421,6 +425,7 @@ const SlideSectionItem = memo(function SlideSectionItem({
       prelaminatedOptions={prelaminatedOptions}
       hplBrands={hplBrands}
       docuOptions={docuOptions}
+      readOnly={readOnly}
     />
   )
 })
@@ -434,6 +439,7 @@ export function RequisitionBuilderClient({
   canManageCeilingWorkOrder = false,
   isBoqLeader = false,
   isPc = false,
+  agreementSyncMeta,
 }: Props) {
   const router = useRouter()
   const [vendorAgreements, setVendorAgreements] = useState<CeilingVendorAgreement[]>(initialVendorAgreements || [])
@@ -604,11 +610,45 @@ export function RequisitionBuilderClient({
     }
   }, [detailQuotation])
 
+  const disabledItemIdSet = useMemo(() => {
+    const set = new Set<string>(agreementSyncMeta?.disabledItemIds ?? [])
+    for (const li of quotation?.lineItems ?? []) {
+      if (!li.included && (agreementSyncMeta?.hasActiveAgreementSubmission || (agreementSyncMeta?.historicalItemsByLineItemId?.[li.id]?.length ?? 0) > 0)) {
+        set.add(li.id)
+      }
+    }
+    return set
+  }, [agreementSyncMeta, quotation])
+
+  const newlyAddedItemIdSet = useMemo(
+    () => new Set<string>(agreementSyncMeta?.newlyAddedItemIds ?? []),
+    [agreementSyncMeta]
+  )
+
+  const disabledItemNotes = agreementSyncMeta?.disabledItemNotes ?? {}
+  const historicalItemsByLineItemId = agreementSyncMeta?.historicalItemsByLineItemId ?? {}
+
+  const getProductSyncStatus = useCallback(
+    (li: QuotationLineItem): 'ACTIVE' | 'DISABLED' | 'NEW' => {
+      if (!li.included || disabledItemIdSet.has(li.id)) return 'DISABLED'
+      if (newlyAddedItemIdSet.has(li.id)) return 'NEW'
+      return 'ACTIVE'
+    },
+    [disabledItemIdSet, newlyAddedItemIdSet]
+  )
+
   const sections = useMemo<QuotationSection[]>(() => quotation?.sections ?? [], [quotation])
   const areas = useMemo<QuotationArea[]>(() => quotation?.areas ?? [], [quotation])
   const lineItems = useMemo<QuotationLineItem[]>(
-    () => (quotation?.lineItems ?? []).filter((li) => li.included),
-    [quotation]
+    () =>
+      (quotation?.lineItems ?? []).filter(
+        (li) =>
+          li.included ||
+          disabledItemIdSet.has(li.id) ||
+          (historicalItemsByLineItemId[li.id]?.length ?? 0) > 0 ||
+          Boolean(agreementSyncMeta?.hasActiveAgreementSubmission)
+      ),
+    [quotation, disabledItemIdSet, historicalItemsByLineItemId, agreementSyncMeta?.hasActiveAgreementSubmission]
   )
 
   const areaMap = useMemo(() => {
@@ -633,6 +673,8 @@ export function RequisitionBuilderClient({
       unit?: string
       materials?: string | null
       item?: QuotationLineItem
+      quotationStatus?: 'ACTIVE' | 'DISABLED' | 'NEW'
+      disabledNote?: string | null
     }[] = []
 
     let idx = 1
@@ -640,6 +682,7 @@ export function RequisitionBuilderClient({
       const sItems = lineItems.filter((li) => li.sectionId === s.id)
       for (const li of sItems) {
         const area = li.areaId ? areaMap.get(li.areaId) : undefined
+        const quotationStatus = getProductSyncStatus(li)
         slides.push({
           id: li.id,
           type: 'LINE_ITEM',
@@ -654,6 +697,8 @@ export function RequisitionBuilderClient({
           unit: li.unit,
           materials: li.materials,
           item: li,
+          quotationStatus,
+          disabledNote: disabledItemNotes[li.id] ?? null,
         })
       }
     }
@@ -663,6 +708,7 @@ export function RequisitionBuilderClient({
     for (const li of lineItems) {
       if (!assignedIds.has(li.id)) {
         const area = li.areaId ? areaMap.get(li.areaId) : undefined
+        const quotationStatus = getProductSyncStatus(li)
         slides.push({
           id: li.id,
           type: 'LINE_ITEM',
@@ -677,6 +723,8 @@ export function RequisitionBuilderClient({
           unit: li.unit,
           materials: li.materials,
           item: li,
+          quotationStatus,
+          disabledNote: disabledItemNotes[li.id] ?? null,
         })
       }
     }
@@ -692,7 +740,7 @@ export function RequisitionBuilderClient({
     })
 
     return slides
-  }, [sections, lineItems, areaMap])
+  }, [sections, lineItems, areaMap, getProductSyncStatus, disabledItemNotes])
 
   // ── Slide view and drawer navigation state (persisted across refresh) ──
   const [activeSlideIndex, setActiveSlideIndex] = useState(() => {
@@ -927,6 +975,10 @@ export function RequisitionBuilderClient({
     quotationLineItemId?: string,
     includeSourceSchedule = false,
   ) => {
+    if (disabledItemIdSet.has(cardKey)) {
+      toast.warning('This product is disabled in the Agreement Quotation. Existing requisitions are read-only.')
+      return
+    }
     const isElectrical = category === 'ELECTRICAL_WORK' || (category === 'CEILING' && ceilingSubType === 'ELECTRICAL_DEVICES')
     const isLighting = category === 'CEILING' && ceilingSubType !== 'ELECTRICAL_DEVICES'
     const scheduleKey = isLighting ? 'ceiling-light-xl-v2' : isElectrical ? 'ceiling-electrical-xl-v1' : null
@@ -971,6 +1023,10 @@ export function RequisitionBuilderClient({
 
 
   const removeSection = useCallback((cardKey: string, sectionId: string) => {
+    if (disabledItemIdSet.has(cardKey)) {
+      toast.warning('Cannot delete requisitions for a disabled quotation product.')
+      return
+    }
     setSectionsMap((prev) => ({
       ...prev,
       [cardKey]: (prev[cardKey] ?? []).filter((s) => s.id !== sectionId),
@@ -980,7 +1036,7 @@ export function RequisitionBuilderClient({
       delete next[sectionItemKey(cardKey, sectionId)]
       return next
     })
-  }, [])
+  }, [disabledItemIdSet])
 
   const toggleSectionCollapse = useCallback((cardKey: string, sectionId: string) => {
     setSectionsMap((prev) => ({
@@ -990,6 +1046,7 @@ export function RequisitionBuilderClient({
   }, [])
 
   const updateRow = useCallback((cardKey: string, sectionId: string, rowIndex: number, field: keyof RequisitionItemInput, rawValue: RequisitionFieldValue) => {
+    if (disabledItemIdSet.has(cardKey)) return
     const key = sectionItemKey(cardKey, sectionId)
     setItemsMap((prev) => {
       const rows = [...(prev[key] ?? [])]
@@ -1010,6 +1067,7 @@ export function RequisitionBuilderClient({
   }, [])
 
   const updateVariant = useCallback((cardKey: string, sectionId: string, rowIndex: number, field: keyof BoardVariantAttributes, value: string) => {
+    if (disabledItemIdSet.has(cardKey)) return
     const key = sectionItemKey(cardKey, sectionId)
     setItemsMap((prev) => {
       const rows = [...(prev[key] ?? [])]
@@ -1084,6 +1142,10 @@ export function RequisitionBuilderClient({
   }, [sectionsMap])
 
   const addRow = useCallback((cardKey: string, sectionId: string, quotationLineItemId?: string) => {
+    if (disabledItemIdSet.has(cardKey)) {
+      toast.warning('Cannot add requisitions for a disabled quotation product.')
+      return
+    }
     const sectionInfo = (sectionsMap[cardKey] ?? []).find((s) => s.id === sectionId)
     const key = sectionItemKey(cardKey, sectionId)
     setItemsMap((prev) => {
@@ -1107,9 +1169,13 @@ export function RequisitionBuilderClient({
   }, [sectionsMap])
 
   const removeRow = useCallback((cardKey: string, sectionId: string, rowIndex: number) => {
+    if (disabledItemIdSet.has(cardKey)) {
+      toast.warning('Cannot delete requisitions for a disabled quotation product.')
+      return
+    }
     const key = sectionItemKey(cardKey, sectionId)
     setItemsMap((prev) => ({ ...prev, [key]: (prev[key] ?? []).filter((_, i) => i !== rowIndex) }))
-  }, [])
+  }, [disabledItemIdSet])
 
   const [copiedRowData, setCopiedRowData] = useState<BoqCopiedRowPayload | null>(() => {
     return readGlobalBoqClipboard()
@@ -1196,6 +1262,10 @@ export function RequisitionBuilderClient({
 
   const handlePasteItemToSection = useCallback((item: RequisitionItemInput, targetSectionId?: string, targetCardKey?: string) => {
     const cardKey = targetCardKey || currentCardKey
+    if (disabledItemIdSet.has(cardKey)) {
+      toast.warning('Cannot paste items into a disabled quotation product.')
+      return
+    }
     const cardSections = sectionsMap[cardKey] ?? []
     const secId = targetSectionId || activeSectionObj?.id || cardSections[0]?.id
 
@@ -2465,16 +2535,38 @@ export function RequisitionBuilderClient({
             key={safeSlideIndex}
             className={slideDirection === 'right' ? 'slide-in-right' : 'slide-in-left'}
           >
-          {currentSlide.type === 'LINE_ITEM' && currentSlide.item ? (
+          {currentSlide.type === 'LINE_ITEM' && currentSlide.item ? (() => {
+            const isCurrentDisabled = currentSlide.quotationStatus === 'DISABLED'
+            const isCurrentNew = currentSlide.quotationStatus === 'NEW'
+            const currentHistoricalItems = currentSlide.item?.id ? (historicalItemsByLineItemId[currentSlide.item.id] ?? []) : []
+            const bannerClass = isCurrentDisabled
+              ? 'rounded-2xl border-2 border-slate-300 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-900/70 p-5 md:p-6 shadow-sm opacity-90'
+              : isCurrentNew
+              ? 'rounded-2xl border-2 border-emerald-400/80 dark:border-emerald-600/80 bg-gradient-to-br from-emerald-500/[0.10] via-card to-emerald-500/[0.03] p-5 md:p-6 shadow-sm'
+              : 'rounded-2xl border-2 border-primary/25 bg-gradient-to-br from-primary/[0.04] via-card to-primary/[0.02] p-5 md:p-6 shadow-sm'
+
+            return (
             <div className="space-y-6">
               {/* Level 1 Hero Banner */}
-              <div className="rounded-2xl border-2 border-primary/25 bg-gradient-to-br from-primary/[0.04] via-card to-primary/[0.02] p-5 md:p-6 shadow-sm">
+              <div className={bannerClass}>
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="space-y-2.5 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-md border border-primary/30 bg-primary/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-primary">
                         Quotation Product
                       </span>
+                      {isCurrentDisabled && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-slate-400/50 bg-slate-200 dark:bg-slate-800 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                          <Lock className="w-3 h-3" />
+                          Disabled in Quotation (View History Only)
+                        </span>
+                      )}
+                      {isCurrentNew && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                          <Sparkles className="w-3 h-3" />
+                          New in Updated Quotation
+                        </span>
+                      )}
                       <div className="inline-flex items-center rounded-md border border-border bg-muted/60 overflow-hidden shadow-2xs">
                         <button
                           type="button"
@@ -2531,8 +2623,16 @@ export function RequisitionBuilderClient({
                 </div>
               </div>
 
+              {/* Disabled Quotation Product History Banner (Read-Only) */}
+              {isCurrentDisabled && (
+                <DisabledProductHistoryCard
+                  disabledNote={currentSlide.disabledNote}
+                  historicalItems={currentHistoricalItems}
+                />
+              )}
+
               {/* Ceiling Scope Workflow & Direct Vendor Work Order Component */}
-              {isCurrentSlideCeiling && (
+              {!isCurrentDisabled && isCurrentSlideCeiling && (
                 <CeilingVendorWorkOrderCard
                   leadId={lead.id}
                   lineItemId={currentSlide.item?.id}
@@ -2568,6 +2668,7 @@ export function RequisitionBuilderClient({
                   </div>
                 )}
                 {currentSlideSections.length === 0 ? (
+                  isCurrentDisabled ? null : (
                   <div className="rounded-2xl border-2 border-dashed border-border/80 bg-card/50 p-8 text-center space-y-3">
                     <Package className="w-8 h-8 mx-auto text-muted-foreground/40" />
                     <div>
@@ -2583,6 +2684,7 @@ export function RequisitionBuilderClient({
                       <Plus className="w-4 h-4" /> Add First Section
                     </button>
                   </div>
+                  )
                 ) : (
                   currentSlideSections.map((section) => (
                     <SlideSectionItem
@@ -2615,11 +2717,13 @@ export function RequisitionBuilderClient({
                       prelaminatedOptions={boardFinishCatalog.prelaminated}
                       hplBrands={boardFinishCatalog.hpl}
                       docuOptions={boardFinishCatalog.docu}
+                      readOnly={isCurrentDisabled}
                     />
                   ))
                 )}
 
                 {/* Inline Add Section trigger */}
+                {!isCurrentDisabled && (
                 <div className="rounded-xl border border-dashed border-border/80 bg-card/60 p-4 text-center">
                   <button
                     onClick={() => setIsAddSectionModalOpen(true)}
@@ -2628,10 +2732,12 @@ export function RequisitionBuilderClient({
                     <Plus className="w-4 h-4" /> Add Another Section to {currentSlide.title}
                   </button>
                 </div>
+                )}
               </div>
               )}
             </div>
-          ) : (
+            )
+          })() : (
             /* Extra & General Materials Slide */
             <div className="space-y-6">
               <div className="rounded-2xl border-2 border-amber-500/30 bg-gradient-to-br from-amber-500/10 via-card to-amber-500/5 p-5 shadow-sm">
@@ -2797,6 +2903,9 @@ export function RequisitionBuilderClient({
                             copiedItem={copiedMaterial}
                             copiedRowData={copiedRowData}
                             ceilingWorkOrder={vendorAgreements.find((ag) => ag.quotationLineItemId === li.id && ag.workCategory === 'CEILING')}
+                            quotationStatus={getProductSyncStatus(li)}
+                            disabledNote={disabledItemNotes[li.id] ?? null}
+                            historicalItems={historicalItemsByLineItemId[li.id] ?? []}
                           />
                         )
                       })}

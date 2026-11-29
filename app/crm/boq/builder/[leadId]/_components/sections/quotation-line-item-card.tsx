@@ -1,8 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, Plus, Package } from 'lucide-react'
-import type { RequisitionItemInput } from '@/lib/boq-service'
+import { ChevronDown, ChevronRight, Plus, Package, Lock, Sparkles } from 'lucide-react'
+import type { RequisitionItemInput, HistoricalRequisitionItem } from '@/lib/boq-service'
 import type { QuotationLineItem, QuotationArea } from '@/lib/quotation-types'
 import type {
   WallPanelingSubType,
@@ -16,11 +16,13 @@ import type {
   BoqSavedAccessoryItem,
   BoqSavedApplianceItem,
   CardSection,
+  QuotationProductSyncStatus,
 } from '../types/boq-builder-types'
 import type { BoqCopiedRowPayload } from '../helpers/boq-clipboard-helper'
 import { formatBdtRounded } from '../helpers/boq-pdf-builder'
 import { SectionBlock } from './section-block'
 import { AddSectionForm } from './add-section-modal'
+import { DisabledProductHistoryCard } from './disabled-product-history-card'
 
 export function QuotationLineItemCard({
   item,
@@ -48,6 +50,9 @@ export function QuotationLineItemCard({
   copiedItem,
   copiedRowData,
   ceilingWorkOrder,
+  quotationStatus = 'ACTIVE',
+  disabledNote,
+  historicalItems = [],
 }: {
   item: QuotationLineItem
   area?: QuotationArea
@@ -74,18 +79,35 @@ export function QuotationLineItemCard({
   copiedItem?: RequisitionItemInput | null
   copiedRowData?: BoqCopiedRowPayload | null
   ceilingWorkOrder?: any
+  quotationStatus?: QuotationProductSyncStatus
+  disabledNote?: string | null
+  historicalItems?: HistoricalRequisitionItem[]
 }) {
   const [cardExpanded, setCardExpanded] = useState(true)
   const [showAddSection, setShowAddSection] = useState(false)
 
   const totalRows = sections.reduce((sum, s) => sum + getRowsForSection(s.id).length, 0)
+  const isDisabled = quotationStatus === 'DISABLED'
+  const isNew = quotationStatus === 'NEW'
+
+  const cardContainerClass = isDisabled
+    ? 'overflow-hidden rounded-2xl border-2 border-slate-300 dark:border-slate-700 bg-slate-100/75 dark:bg-slate-900/60 shadow-sm opacity-90'
+    : isNew
+    ? 'overflow-hidden rounded-2xl border-2 border-emerald-400/70 dark:border-emerald-600/70 bg-emerald-50/40 dark:bg-emerald-950/20 shadow-sm ring-1 ring-emerald-400/20 transition-shadow hover:border-emerald-500 hover:shadow-md'
+    : 'overflow-hidden rounded-2xl border-2 border-primary/20 bg-card shadow-sm ring-1 ring-transparent transition-shadow hover:border-primary/35 hover:shadow-md'
+
+  const headerButtonClass = isDisabled
+    ? 'w-full border-b border-slate-300/80 dark:border-slate-700/80 bg-slate-200/60 dark:bg-slate-800/60 px-4 py-4 text-left transition-colors hover:bg-slate-200/80 dark:hover:bg-slate-800/80'
+    : isNew
+    ? 'w-full border-b border-emerald-300/60 dark:border-emerald-700/60 bg-emerald-500/[0.08] px-4 py-4 text-left transition-colors hover:bg-emerald-500/[0.12]'
+    : 'w-full border-b border-primary/15 bg-primary/[0.035] px-4 py-4 text-left transition-colors hover:bg-primary/[0.06]'
 
   return (
-    <div className="overflow-hidden rounded-2xl border-2 border-primary/20 bg-card shadow-sm ring-1 ring-transparent transition-shadow hover:border-primary/35 hover:shadow-md">
+    <div className={cardContainerClass}>
       {/* Card header */}
       <button
         onClick={() => setCardExpanded((v) => !v)}
-        className="w-full border-b border-primary/15 bg-primary/[0.035] px-4 py-4 text-left transition-colors hover:bg-primary/[0.06]"
+        className={headerButtonClass}
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -97,6 +119,18 @@ export function QuotationLineItemCard({
                 <span className="rounded-md border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-primary">
                   Quotation Product
                 </span>
+                {isDisabled && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-400/50 bg-slate-200 dark:bg-slate-800 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                    <Lock className="w-3 h-3" />
+                    Disabled in Quotation (Read-Only)
+                  </span>
+                )}
+                {isNew && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                    <Sparkles className="w-3 h-3" />
+                    New in Updated Quotation
+                  </span>
+                )}
                 {area && (
                   <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 bg-blue-500/10 px-2.5 py-0.5 rounded-md border border-blue-500/25">
                     {area.name}
@@ -155,7 +189,13 @@ export function QuotationLineItemCard({
 
       {cardExpanded && (
         <div className="space-y-3 bg-muted/10 p-3">
-          {sections.length > 0 ? (
+          {isDisabled && (
+            <DisabledProductHistoryCard
+              disabledNote={disabledNote}
+              historicalItems={historicalItems}
+            />
+          )}
+          {!isDisabled && sections.length > 0 ? (
             <div className="rounded-xl border border-dashed border-primary/25 bg-background px-3 py-2">
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-muted-foreground">
                 <span className="rounded bg-primary/10 px-2 py-0.5 font-black uppercase tracking-wider text-primary">Inside this product</span>
@@ -164,7 +204,7 @@ export function QuotationLineItemCard({
             </div>
           ) : null}
           {/* Empty state */}
-          {sections.length === 0 && !showAddSection && (
+          {!isDisabled && sections.length === 0 && !showAddSection && (
             <div className="rounded-xl border border-dashed border-border/80 bg-background px-4 py-8 text-center text-xs text-muted-foreground space-y-2">
               <Package className="w-6 h-6 mx-auto text-muted-foreground/40" />
               <p className="font-semibold text-foreground/80">No material sections configured for this quotation item.</p>
@@ -197,11 +237,12 @@ export function QuotationLineItemCard({
               onCopyRow={(ri) => onCopyRow?.(section.id, ri)}
               copiedItem={copiedItem}
               copiedRowData={copiedRowData}
+              readOnly={isDisabled}
             />
           ))}
 
           {/* Add Section form or trigger */}
-          {showAddSection ? (
+          {!isDisabled && (showAddSection ? (
             <AddSectionForm
               lineItem={item}
               onAdd={(cat, wpSub, cabSub, accSub, appSub, ceilSub, includeSchedule) => {
@@ -219,7 +260,7 @@ export function QuotationLineItemCard({
                 <Plus className="w-3.5 h-3.5" /> Add Section
               </button>
             </div>
-          )}
+          ))}
         </div>
       )}
     </div>
