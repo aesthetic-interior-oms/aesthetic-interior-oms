@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma'
+import { detectAccountCategoryForMaterial } from '@/lib/material-category-mapper'
 import {
   ProcurementWalletTxType,
   ProcurementPaidFrom,
@@ -179,6 +180,8 @@ export async function recordPurchaseOrderWalletExpense(
     materialRequisitionId: string
     supplierName: string | null
     totalAmount: number
+    transportCost?: number
+    otherCosts?: number
     materialsSummary: Array<{
       materialName: string
       quantity: number
@@ -186,6 +189,7 @@ export async function recordPurchaseOrderWalletExpense(
       unitPrice: number
       total: number
       supplierName?: string | null
+      category?: string
     }>
     note?: string
   },
@@ -217,33 +221,111 @@ export async function recordPurchaseOrderWalletExpense(
     },
   })
 
-  const matCount = params.materialsSummary.length
-  const particular =
-    `${params.poNo} — ${matCount} material${matCount === 1 ? '' : 's'} purchased` +
-    (params.note ? ` (${params.note})` : '')
+  // Group materials by their detected Accounts transaction category
+  const groupedByCategory = new Map<string, typeof params.materialsSummary>()
+  for (const item of params.materialsSummary) {
+    const category =
+      item.category || detectAccountCategoryForMaterial({ materialName: item.materialName })
+    const bucket = groupedByCategory.get(category)
+    if (bucket) {
+      bucket.push(item)
+    } else {
+      groupedByCategory.set(category, [item])
+    }
+  }
 
-  return tx.procurementWalletTransaction.create({
-    data: {
-      walletId: wallet.id,
-      type: ProcurementWalletTxType.EXPENSE,
-      status: ProcurementTxStatus.APPROVED,
-      amount: params.totalAmount,
-      charge: 0,
-      totalAmount: params.totalAmount,
-      paymentMethod: 'WALLET',
-      paidFrom: ProcurementPaidFrom.COMPANY_ADVANCE,
-      category: 'RAW_MATERIALS',
-      particular,
-      leadId: params.leadId,
-      materialRequisitionId: params.materialRequisitionId,
-      purchaseOrderId: params.purchaseOrderId,
-      supplierName: params.supplierName,
-      materialsSummary: params.materialsSummary as any,
-      submittedById: params.submittedById,
-      reviewedById: params.submittedById,
-      reviewedAt: new Date(),
-    },
-  })
+  const now = new Date()
+  const noteSuffix = params.note ? ` (${params.note})` : ''
+  const createdTransactions = []
+
+  for (const [category, items] of groupedByCategory.entries()) {
+    const groupAmount = Math.round(items.reduce((sum, item) => sum + Number(item.total || 0), 0) * 100) / 100
+    if (groupAmount <= 0) continue
+
+    const previewNames = items.slice(0, 3).map((i) => i.materialName).join(', ')
+    const extraCount = items.length > 3 ? ` +${items.length - 3} more` : ''
+    const particular = `${params.poNo} — ${previewNames}${extraCount}${noteSuffix}`
+
+    const created = await tx.procurementWalletTransaction.create({
+      data: {
+        walletId: wallet.id,
+        type: ProcurementWalletTxType.EXPENSE,
+        status: ProcurementTxStatus.APPROVED,
+        amount: groupAmount,
+        charge: 0,
+        totalAmount: groupAmount,
+        paymentMethod: 'WALLET',
+        paidFrom: ProcurementPaidFrom.COMPANY_ADVANCE,
+        category,
+        particular,
+        leadId: params.leadId,
+        materialRequisitionId: params.materialRequisitionId,
+        purchaseOrderId: params.purchaseOrderId,
+        supplierName: params.supplierName,
+        materialsSummary: items as any,
+        submittedById: params.submittedById,
+        reviewedById: params.submittedById,
+        reviewedAt: now,
+      },
+    })
+    createdTransactions.push(created)
+  }
+
+  const transportCost = Math.round(Number(params.transportCost || 0) * 100) / 100
+  if (transportCost > 0) {
+    const created = await tx.procurementWalletTransaction.create({
+      data: {
+        walletId: wallet.id,
+        type: ProcurementWalletTxType.EXPENSE,
+        status: ProcurementTxStatus.APPROVED,
+        amount: transportCost,
+        charge: 0,
+        totalAmount: transportCost,
+        paymentMethod: 'WALLET',
+        paidFrom: ProcurementPaidFrom.COMPANY_ADVANCE,
+        category: 'TRANSPORT_COST',
+        particular: `${params.poNo} — Transport Cost${noteSuffix}`,
+        leadId: params.leadId,
+        materialRequisitionId: params.materialRequisitionId,
+        purchaseOrderId: params.purchaseOrderId,
+        supplierName: params.supplierName,
+        materialsSummary: [] as any,
+        submittedById: params.submittedById,
+        reviewedById: params.submittedById,
+        reviewedAt: now,
+      },
+    })
+    createdTransactions.push(created)
+  }
+
+  const otherCosts = Math.round(Number(params.otherCosts || 0) * 100) / 100
+  if (otherCosts > 0) {
+    const created = await tx.procurementWalletTransaction.create({
+      data: {
+        walletId: wallet.id,
+        type: ProcurementWalletTxType.EXPENSE,
+        status: ProcurementTxStatus.APPROVED,
+        amount: otherCosts,
+        charge: 0,
+        totalAmount: otherCosts,
+        paymentMethod: 'WALLET',
+        paidFrom: ProcurementPaidFrom.COMPANY_ADVANCE,
+        category: 'OTHERS',
+        particular: `${params.poNo} — Other Costs${noteSuffix}`,
+        leadId: params.leadId,
+        materialRequisitionId: params.materialRequisitionId,
+        purchaseOrderId: params.purchaseOrderId,
+        supplierName: params.supplierName,
+        materialsSummary: [] as any,
+        submittedById: params.submittedById,
+        reviewedById: params.submittedById,
+        reviewedAt: now,
+      },
+    })
+    createdTransactions.push(created)
+  }
+
+  return createdTransactions
 }
 
 export type DisburseAdvanceInput = {
