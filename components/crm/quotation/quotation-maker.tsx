@@ -21,6 +21,7 @@ import {
   Printer,
   Save,
   SaveAll,
+  Send,
   Trash2,
 } from 'lucide-react'
 import {
@@ -223,6 +224,10 @@ export function QuotationMaker({
   const [newVersionName, setNewVersionName] = useState('')
   const [newVersionType, setNewVersionType] = useState<QuotationFileType>('STANDARD')
   const [creatingBlankVersion, setCreatingBlankVersion] = useState(false)
+  const [submitVersionDialogOpen, setSubmitVersionDialogOpen] = useState(false)
+  const [submitVersionName, setSubmitVersionName] = useState('')
+  const [submitVersionNote, setSubmitVersionNote] = useState('')
+  const [submittingNewVersion, setSubmittingNewVersion] = useState(false)
 
   // Short versions for Import modal
   const [shortVersionsList, setShortVersionsList] = useState<VersionSummary[]>([])
@@ -1253,6 +1258,51 @@ export function QuotationMaker({
     }
   }, [content, canEdit, activeVersionKey, leadId, quotationType, projectSqft])
 
+  // ─── Submit as New Immutable Version (Post-Agreement / Version History) ──────
+  const handleSubmitNewVersion = async () => {
+    if (!content || !canEdit || isPlayground) return
+    setSubmittingNewVersion(true)
+    try {
+      const normalized = normalizeQuotationContent(content)
+      const calcTotals = calculateQuotationTotals(normalized)
+      const snapshotPayload = {
+        ...normalized,
+        grandTotal: calcTotals.grandTotal,
+      }
+      const res = await fetch(`/api/lead/${leadId}/quotation-work/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          versionName: submitVersionName.trim() || undefined,
+          note: submitVersionNote.trim() || undefined,
+          quotationType,
+          budget: calcTotals.grandTotal,
+          contentSnapshot: snapshotPayload,
+        }),
+      })
+      const payload = await res.json()
+      if (!res.ok || !payload?.success) {
+        throw new Error(payload?.error ?? 'Failed to submit new quotation version')
+      }
+      const createdName = payload?.data?.version?.versionName ?? submitVersionName.trim()
+      toast.success(
+        createdName
+          ? `Submitted new quotation version: "${createdName}"`
+          : 'Submitted new quotation version',
+      )
+      setSubmitVersionDialogOpen(false)
+      setSubmitVersionName('')
+      setSubmitVersionNote('')
+      onDraftSaved?.()
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to submit new version',
+      )
+    } finally {
+      setSubmittingNewVersion(false)
+    }
+  }
+
   // ─── Version: Create New Blank Version (Quotation Team) ─────────────────────
   const handleCreateBlankVersion = async () => {
     if (!newVersionName.trim() || !canEdit) return
@@ -1632,6 +1682,24 @@ return (
               >
                 <SaveAll className="mr-1.5 h-4 w-4" />
                 Save As Version
+              </Button>
+            ) : null}
+
+            {!isPlayground && canEdit ? (
+              <Button
+                type="button"
+                variant="default"
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
+                disabled={saving || submittingNewVersion}
+                onClick={() => {
+                  setSubmitVersionName('')
+                  setSubmitVersionNote('')
+                  setSubmitVersionDialogOpen(true)
+                }}
+                title="Submit this modified quotation as a new independent version without overwriting previous versions"
+              >
+                <Send className="mr-1.5 h-4 w-4" />
+                Submit as New Version
               </Button>
             ) : null}
 
@@ -2382,6 +2450,73 @@ return (
                 </>
               ) : (
                 'Save Version'
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Dialog: Submit as New Version ── */}
+      <Dialog open={submitVersionDialogOpen} onOpenChange={setSubmitVersionDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Submit as New Quotation Version</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-sm">
+            <p className="text-xs text-muted-foreground">
+              This saves a completely new, immutable quotation version with full change detection
+              (added, removed, and modified products). Previous versions and the active Agreement
+              Quotation remain unchanged until promoted.
+            </p>
+            <div className="space-y-1.5">
+              <label htmlFor="submit-version-name-input" className="text-xs font-semibold">
+                Quotation Version Name (optional — auto-suggested if blank)
+              </label>
+              <Input
+                id="submit-version-name-input"
+                autoFocus
+                placeholder="e.g. Client Revision - Kitchen & Wardrobes Updated"
+                value={submitVersionName}
+                onChange={(e) => setSubmitVersionName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="submit-version-note-input" className="text-xs font-semibold">
+                Revision Notes (optional)
+              </label>
+              <Input
+                id="submit-version-note-input"
+                placeholder="Summary of client discussion or changes..."
+                value={submitVersionNote}
+                onChange={(e) => setSubmitVersionNote(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={submittingNewVersion}
+              onClick={() => setSubmitVersionDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="bg-emerald-600 text-white hover:bg-emerald-700"
+              disabled={submittingNewVersion}
+              onClick={() => void handleSubmitNewVersion()}
+            >
+              {submittingNewVersion ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <Send className="mr-2 h-4 w-4" />
+                  Submit New Version
+                </>
               )}
             </Button>
           </DialogFooter>

@@ -19,6 +19,11 @@ import { ensureSeniorCrmAssignment } from "@/lib/lead-handoff";
 import { sendPushToUser } from "@/lib/fcm-service";
 import { recalculateQuotationUserPerformance } from "@/lib/quotation-performance";
 import { isGCSUploadUrl } from "@/lib/gcs-storage";
+import {
+  computeDetailedQuotationDiff,
+  extractQuotationItems,
+  suggestQuotationVersionName,
+} from "@/lib/quotation-version-impact";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -282,15 +287,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const actorDepartments = new Set(authResult.actor.userDepartments ?? []);
     const isAdminOrSr =
       actorDepartments.has("ADMIN") || actorDepartments.has("SR_CRM");
+    const isPc =
+      actorDepartments.has("PROJECT_COORDINATOR") ||
+      actorDepartments.has("PROJECT_CORDINATOR");
     const isQuotation =
       actorDepartments.has("QUOTATION") ||
       actorDepartments.has("QUOTATION_TEAM");
-    if (!isAdminOrSr && !isQuotation) {
+    if (!isAdminOrSr && !isQuotation && !isPc) {
       return NextResponse.json(
         {
           success: false,
           error:
-            "Only assigned quotation team members, Senior CRM, or Admin can submit quotation work",
+            "Only assigned quotation team members, Project Coordinator, Senior CRM, or Admin can submit quotation work",
         },
         { status: 403 },
       );
@@ -305,7 +313,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
             { stage: { in: Array.from(POST_AGREEMENT_STAGES) } },
             { agreementType: { not: null } },
           ],
-          ...(isAdminOrSr
+          ...(isAdminOrSr || isPc
             ? {}
             : {
                 assignments: {
@@ -366,8 +374,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
       const versionNumber = Math.max(existingLegacyCount, existingNewCount) + 1;
 
       // ── Compute content metrics & changes summary ─────────────────────────
-      const currentItems = extractLineItems(contentSnapshot);
-      const grandTotal = currentItems.reduce((sum, i) => sum + (i.total ?? 0), 0);
+      const currentItems = extractQuotationItems(contentSnapshot);
+      const snapshotObj =
+        contentSnapshot && typeof contentSnapshot === "object"
+          ? (contentSnapshot as Record<string, unknown>)
+          : null;
+      const snapshotGrandTotal =
+        snapshotObj && typeof snapshotObj.grandTotal === "number" && Number.isFinite(snapshotObj.grandTotal)
+          ? snapshotObj.grandTotal
+          : 0;
+      const computedItemsTotal = currentItems.reduce((sum, i) => sum + i.total, 0);
+      const grandTotal = snapshotGrandTotal > 0 ? snapshotGrandTotal : computedItemsTotal;
       const productCount = currentItems.length;
 
       // Load previous snapshot for diff
@@ -381,16 +398,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
       });
 
       const changesSummary = previousSubmission?.contentSnapshot
-        ? computeChangesSummary(contentSnapshot, previousSubmission.contentSnapshot)
+        ? computeDetailedQuotationDiff(contentSnapshot, previousSubmission.contentSnapshot)
         : contentSnapshot
-          ? computeChangesSummary(contentSnapshot, null)
+          ? computeDetailedQuotationDiff(contentSnapshot, null)
           : null;
 
       // ── Determine final version name ──────────────────────────────────────
       const resolvedVersionName =
         userVersionName ||
         (changesSummary
-          ? suggestVersionName(changesSummary, versionNumber, isPostAgreement)
+          ? suggestQuotationVersionName(changesSummary, versionNumber, isPostAgreement)
           : isPostAgreement
             ? `Post-Agreement Revision ${versionNumber}`
             : versionNumber === 1
@@ -424,7 +441,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       });
 
       // ── Create new QuotationWorkSubmission (rich snapshot) ────────────────
-      await tx.quotationWorkSubmission.create({
+      const createdVersion = await tx.quotationWorkSubmission.create({
         data: {
           leadId: lead.id,
           submittedById: authResult.actorUserId,
@@ -433,10 +450,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
           versionName: resolvedVersionName,
           note: note ?? null,
           isPostAgreement,
-          contentSnapshot: contentSnapshot as any ?? undefined,
+          contentSnapshot: (contentSnapshot as any) ?? undefined,
           grandTotal: grandTotal > 0 ? grandTotal : (budget ?? 0),
           productCount,
-          changesSummary: changesSummary as any ?? undefined,
+          changesSummary: (changesSummary as any) ?? undefined,
           quotationType: quotationType ?? null,
           ...(uploadedFiles.length > 0
             ? {
@@ -450,6 +467,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
                 },
               }
             : {}),
+        },
+        select: {
+          id: true,
+          versionNumber: true,
+          versionName: true,
+          grandTotal: true,
+          productCount: true,
+          changesSummary: true,
+          isPostAgreement: true,
+          createdAt: true,
         },
       });
 
@@ -548,7 +575,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         }
       }
 
-      return { lead: updatedLead, submissionId: submission.id };
+      return { lead: updatedLead, submissionId: submission.id, version: createdVersion };
     });
 
     // Trigger pre-calculated quotation performance update for actor user

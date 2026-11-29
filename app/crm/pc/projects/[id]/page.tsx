@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { CrmPageHeader } from '@/components/crm/shared/page-header'
+import { ProductionQuotationVersionsPanel } from '@/components/crm/pc/production-quotation-versions-panel'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -1235,6 +1236,12 @@ export default function PCProjectDetailPage() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Production Quotation Versions & New Agreement Quotation Control */}
+        <ProductionQuotationVersionsPanel
+          leadId={lead.id}
+          onAgreementChanged={() => void fetchProjectDetail()}
+        />
 
         {/* Quotation Breakdown & Version Management */}
         <Card>

@@ -30,6 +30,7 @@ model Lead {
   accountStatus          AccountStatus?
   agreementSqft          Float?
   initialAgreementValue  Float?
+  activeAgreementSubmissionId String?
   isSiteWorkActive       Boolean                     @default(false)
   siteWorkStartedAt      DateTime?
   activities             ActivityLog[]
@@ -237,6 +238,7 @@ model User {
   siteItemCompletionRequested SiteItemCompletionRequest[] @relation("SiteItemCompletionRequestedBy")
   siteItemCompletionReviewed  SiteItemCompletionRequest[] @relation("SiteItemCompletionReviewedBy")
   quotationWorkSubmissions    QuotationWorkSubmission[]   @relation("QuotationWorkSubmittedBy")
+  quotationWorkPromotions     QuotationWorkSubmission[]   @relation("QuotationWorkPromotedBy")
 }
 
 model DeviceToken {
@@ -250,21 +252,24 @@ model DeviceToken {
 }
 
 model AgreementValueLog {
-  id               String          @id @default(cuid())
-  leadId           String
-  amount           Float
-  note             String?
-  createdById      String
-  createdAt        DateTime        @default(now())
-  quotationDraftId String?
-  versionTitle     String?
-  createdBy        User            @relation(fields: [createdById], references: [id], onDelete: Cascade)
-  lead             Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  quotationDraft   QuotationDraft? @relation(fields: [quotationDraftId], references: [id])
+  id                    String                   @id @default(cuid())
+  leadId                String
+  amount                Float
+  note                  String?
+  createdById           String
+  createdAt             DateTime                 @default(now())
+  quotationDraftId      String?
+  quotationSubmissionId String?
+  versionTitle          String?
+  createdBy             User                     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  lead                  Lead                     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  quotationDraft        QuotationDraft?          @relation(fields: [quotationDraftId], references: [id])
+  quotationSubmission   QuotationWorkSubmission? @relation(fields: [quotationSubmissionId], references: [id])
 
   @@index([leadId])
   @@index([createdById])
   @@index([quotationDraftId])
+  @@index([quotationSubmissionId])
 }
 
 model LeadPhaseTask {
@@ -559,24 +564,31 @@ model QuotationWorkSubmission {
   versionNumber   Int      @default(1)
   versionName     String
   note            String?
-  isPostAgreement Boolean  @default(false)
-  contentSnapshot Json?    // Full quotation JSON snapshot at time of submission
-  grandTotal      Float    @default(0)
-  productCount    Int      @default(0)
-  changesSummary  Json?    // Structured diff vs previous version: { added: [], removed: [], modified: [], totalDiff: number }
-  quotationType   String?
-  department      LeadAssignmentDepartment @default(QUOTATION)
-  submittedAt     DateTime @default(now())
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  lead            Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  submittedBy     User     @relation("QuotationWorkSubmittedBy", fields: [submittedById], references: [id], onDelete: Cascade)
-  files           QuotationWorkSubmissionFile[]
+  isPostAgreement       Boolean  @default(false)
+  isActiveAgreement     Boolean  @default(false)
+  promotedToAgreementAt DateTime?
+  promotedById          String?
+  contentSnapshot       Json?    // Full quotation JSON snapshot at time of submission
+  grandTotal            Float    @default(0)
+  productCount          Int      @default(0)
+  changesSummary        Json?    // Structured diff vs previous version: { added: [], removed: [], modified: [], totalDiff: number }
+  impactAnalysis        Json?    // Downstream impact snapshot when promoted to Agreement Quotation
+  quotationType         String?
+  department            LeadAssignmentDepartment @default(QUOTATION)
+  submittedAt           DateTime @default(now())
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  lead                  Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  submittedBy           User     @relation("QuotationWorkSubmittedBy", fields: [submittedById], references: [id], onDelete: Cascade)
+  promotedBy            User?    @relation("QuotationWorkPromotedBy", fields: [promotedById], references: [id])
+  files                 QuotationWorkSubmissionFile[]
+  agreementValueLogs    AgreementValueLog[]
 
   @@index([leadId])
   @@index([submittedById])
   @@index([submittedAt])
   @@index([isPostAgreement])
+  @@index([isActiveAgreement])
   @@index([department])
 }
 
