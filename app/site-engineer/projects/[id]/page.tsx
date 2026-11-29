@@ -58,6 +58,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { toast } from 'sonner'
+import { SiteMaterialsTab } from '@/components/site-materials/site-materials-tab'
 
 // ── TYPES ──
 
@@ -213,7 +214,7 @@ export default function SiteEngineerProjectDetailPage() {
   const [lead, setLead] = useState<LeadProject | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [activeTab, setActiveTab] = useState<'QUOTATION' | 'REQUISITION' | 'DELIVERY'>('QUOTATION')
+  const [activeTab, setActiveTab] = useState<'QUOTATION' | 'MATERIALS' | 'REQUISITION' | 'DELIVERY'>('QUOTATION')
   const [selectedLineIds, setSelectedLineIds] = useState<string[]>([])
   const [requestModalOpen, setRequestModalOpen] = useState(false)
   const [requestNote, setRequestNote] = useState('')
@@ -1154,6 +1155,20 @@ export default function SiteEngineerProjectDetailPage() {
           variant="ghost"
           size="sm"
           className={`h-10 text-xs sm:text-sm font-medium border-b-2 rounded-none px-4 transition-colors shrink-0 ${
+            activeTab === 'MATERIALS'
+              ? 'border-blue-600 text-blue-600 font-bold'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+          onClick={() => setActiveTab('MATERIALS')}
+        >
+          <Package className="w-4 h-4 mr-1.5" />
+          Materials ({allRequisitionItems.length})
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className={`h-10 text-xs sm:text-sm font-medium border-b-2 rounded-none px-4 transition-colors shrink-0 ${
             activeTab === 'REQUISITION'
               ? 'border-blue-600 text-blue-600 font-bold'
               : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -1663,6 +1678,10 @@ export default function SiteEngineerProjectDetailPage() {
             </Card>
           )}
         </div>
+      )}
+
+      {activeTab === 'MATERIALS' && (
+        <SiteMaterialsTab leadId={lead.id} onUpdated={fetchProjectData} />
       )}
 
       {/* ══════════════════════════════════════════════════════════════

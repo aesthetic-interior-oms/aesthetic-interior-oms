@@ -155,7 +155,17 @@ export default function ElectricianProjectsPage() {
                     <span>{p.phone}</span>
                   </div>
                 )}
-                <div className="pt-2 border-t border-border/50">
+                <div className="pt-2 border-t border-border/50 flex flex-col gap-1.5">
+                  <Button
+                    asChild
+                    size="sm"
+                    className="h-7 text-[11px] gap-1 w-full"
+                  >
+                    <Link href={`/electrician/projects/${p.id}`}>
+                      <FolderKanban className="w-3.5 h-3.5" />
+                      Project Details &amp; Materials
+                    </Link>
+                  </Button>
                   <Button
                     asChild
                     variant="outline"

@@ -61,6 +61,7 @@ model Lead {
   materialIndents        MaterialIndent[]
   procurementWalletTransactions ProcurementWalletTransaction[]
   siteDeliveryLogs       SiteDeliveryLog[]
+  siteMaterialReceipts   SiteMaterialReceipt[]
   purchaseOrders         PurchaseOrder[]
   siteWorkRequests       LeadSiteWorkRequest[]
   siteItemCompletionRequests SiteItemCompletionRequest[]
@@ -224,6 +225,10 @@ model User {
   procurementWalletTxSubmitted   ProcurementWalletTransaction[] @relation("ProcurementWalletSubmittedBy")
   procurementWalletTxReviewed    ProcurementWalletTransaction[] @relation("ProcurementWalletReviewedBy")
   siteDeliveriesReceived         SiteDeliveryLog[]          @relation("SiteDeliveryReceivedBy")
+  siteMaterialReceipts           SiteMaterialReceipt[]      @relation("SiteMaterialReceiptReceivedBy")
+  materialItemsReceived          MaterialRequisitionItem[]  @relation("MaterialItemReceivedBy")
+  materialItemsResponsible       MaterialRequisitionItem[]  @relation("MaterialItemResponsibleUser")
+  materialItemsApplied           MaterialRequisitionItem[]  @relation("MaterialItemAppliedBy")
   purchaseOrdersCreated      PurchaseOrder[]  @relation("PurchaseOrderCreatedBy")
   purchaseOrdersLeadVerified PurchaseOrder[]  @relation("PurchaseOrderLeadVerifiedBy")
   purchaseOrdersApproved     PurchaseOrder[]  @relation("PurchaseOrderApprovedBy")
@@ -1732,15 +1737,29 @@ model MaterialRequisitionItem {
   status              MaterialItemStatus      @default(NOTED)
   purchasedQuantity   Float?
   purchasedAt         DateTime?
+  deliveryDate        DateTime?
+  deliveryMethod      MaterialDeliveryMethod?
+  deliveredAt         DateTime?
+  receivedQuantity    Float                   @default(0)
+  receivedAt          DateTime?
+  receivedById        String?
+  responsibleUserId   String?
+  appliedAt           DateTime?
+  appliedById         String?
 
   requisition         MaterialRequisition     @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
   stockItem           StockItem?              @relation(fields: [stockItemId], references: [id])
   indentItems         MaterialIndentItem[]
+  receivedBy          User?                   @relation("MaterialItemReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  responsibleUser     User?                   @relation("MaterialItemResponsibleUser", fields: [responsibleUserId], references: [id], onDelete: SetNull)
+  appliedBy           User?                   @relation("MaterialItemAppliedBy", fields: [appliedById], references: [id], onDelete: SetNull)
+  deliveryReceipts    SiteMaterialReceipt[]
 
   @@index([requisitionId])
   @@index([stockItemId])
   @@index([workCategory])
   @@index([status])
+  @@index([responsibleUserId])
 }
 
 model MaterialIndent {
@@ -1792,10 +1811,17 @@ enum MaterialIndentStatus {
 enum MaterialItemStatus {
   NOTED
   BILLED
+  APPROVED
   PURCHASED
   DELIVERED
+  RECEIVED
   APPLIED
   STORED
+}
+
+enum MaterialDeliveryMethod {
+  VENDOR
+  OWN_TEAM
 }
 
 model BoqSavedAccessoryItem {
@@ -2022,9 +2048,34 @@ model SiteDeliveryLog {
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
 
+  materialReceipts SiteMaterialReceipt[]
+
   @@index([leadId])
   @@index([receivedById])
   @@index([deliveryDate])
+}
+
+model SiteMaterialReceipt {
+  id                  String                  @id @default(cuid())
+  leadId              String
+  requisitionItemId   String
+  deliveryLogId       String?
+  receivedById        String
+  quantityReceived    Float
+  deliveryMethod      MaterialDeliveryMethod?
+  deliveryDate        DateTime                @default(now())
+  condition           SiteDeliveryCondition   @default(GOOD)
+  notes               String?
+  createdAt           DateTime                @default(now())
+
+  lead                Lead                    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  requisitionItem     MaterialRequisitionItem @relation(fields: [requisitionItemId], references: [id], onDelete: Cascade)
+  deliveryLog         SiteDeliveryLog?        @relation(fields: [deliveryLogId], references: [id], onDelete: SetNull)
+  receivedBy          User                    @relation("SiteMaterialReceiptReceivedBy", fields: [receivedById], references: [id])
+
+  @@index([leadId])
+  @@index([requisitionItemId])
+  @@index([receivedById])
 }
 
 enum QuotationWorkType {

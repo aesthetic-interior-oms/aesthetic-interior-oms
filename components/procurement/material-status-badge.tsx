@@ -1,13 +1,15 @@
 'use client'
 
 import React from 'react'
-import { CheckCircle2, Lock, Receipt, FileText, Truck, Hammer, Warehouse } from 'lucide-react'
+import { CheckCircle2, Lock, Receipt, FileText, Truck, Hammer, Warehouse, ShieldCheck } from 'lucide-react'
 
 export type MaterialItemStatusType =
   | 'NOTED'
   | 'BILLED'
+  | 'APPROVED'
   | 'PURCHASED'
   | 'DELIVERED'
+  | 'RECEIVED'
   | 'APPLIED'
   | 'STORED'
 
@@ -29,6 +31,11 @@ const STATUS_CONFIG: Record<
     className: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800',
     icon: Receipt,
   },
+  APPROVED: {
+    label: 'Approved',
+    className: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800',
+    icon: ShieldCheck,
+  },
   PURCHASED: {
     label: 'Purchased',
     className: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
@@ -38,6 +45,11 @@ const STATUS_CONFIG: Record<
     label: 'Delivered',
     className: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800',
     icon: Truck,
+  },
+  RECEIVED: {
+    label: 'Received / Verified',
+    className: 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800',
+    icon: CheckCircle2,
   },
   APPLIED: {
     label: 'Applied',

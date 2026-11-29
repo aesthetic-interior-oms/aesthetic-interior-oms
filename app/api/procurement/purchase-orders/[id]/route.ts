@@ -7,6 +7,7 @@ import {
   disburseProcurementAdvance,
   recordPurchaseOrderWalletExpense,
 } from '@/lib/procurement-wallet-service'
+import { detectAccountCategoryForMaterial } from '@/lib/material-category-mapper'
 
 export const runtime = 'nodejs'
 
@@ -184,8 +185,16 @@ export async function PATCH(
           indentItemId: string
           purchased: boolean
           actualQuantity?: number
+          deliveryDate?: string
+          deliveryMethod?: 'VENDOR' | 'OWN_TEAM'
         }>)
       : null
+    const defaultDeliveryDate =
+      typeof body.deliveryDate === 'string' && body.deliveryDate ? new Date(body.deliveryDate) : null
+    const defaultDeliveryMethod =
+      body.deliveryMethod === 'VENDOR' || body.deliveryMethod === 'OWN_TEAM'
+        ? body.deliveryMethod
+        : null
 
     const now = new Date()
 
@@ -198,7 +207,11 @@ export async function PATCH(
               include: {
                 items: {
                   include: {
-                    requisitionItem: true,
+                    requisitionItem: {
+                      include: {
+                        stockItem: { select: { category: true } },
+                      },
+                    },
                   },
                 },
               },
@@ -220,6 +233,7 @@ export async function PATCH(
           unitPrice: number
           total: number
           supplierName?: string | null
+          category: string
         }> = []
 
         for (const indentItem of indent.items) {
@@ -272,12 +286,23 @@ export async function PATCH(
             }
 
             // Mark material in Requisition List as PURCHASED & locked from BOQ edits
+            const itemDeliveryDate =
+              decision?.deliveryDate && !Number.isNaN(Date.parse(decision.deliveryDate))
+                ? new Date(decision.deliveryDate)
+                : defaultDeliveryDate
+            const itemDeliveryMethod =
+              decision?.deliveryMethod === 'VENDOR' || decision?.deliveryMethod === 'OWN_TEAM'
+                ? decision.deliveryMethod
+                : defaultDeliveryMethod
+
             await tx.materialRequisitionItem.update({
               where: { id: indentItem.requisitionItemId },
               data: {
                 status: 'PURCHASED',
                 purchasedQuantity: finalQty,
                 purchasedAt: now,
+                ...(itemDeliveryDate ? { deliveryDate: itemDeliveryDate } : {}),
+                ...(itemDeliveryMethod ? { deliveryMethod: itemDeliveryMethod } : {}),
               },
             })
 
@@ -288,6 +313,12 @@ export async function PATCH(
               unitPrice,
               total: lineTotal,
               supplierName: indentItem.vendorName || indent.vendorName || fullPo.supplierName,
+              category: detectAccountCategoryForMaterial({
+                materialName: indentItem.requisitionItem.materialName,
+                specifications: indentItem.requisitionItem.specifications,
+                stockCategory: indentItem.requisitionItem.stockItem?.category ?? null,
+                workCategory: indentItem.requisitionItem.workCategory ?? null,
+              }),
             })
           }
         }
@@ -324,8 +355,8 @@ export async function PATCH(
           },
         })
 
-        // Automatically log expense in the Procurement Member's wallet
-        if (total > 0 && purchasedSummary.length > 0) {
+        // Automatically log material-wise expenses in the Procurement Member's wallet
+        if (total > 0 && (purchasedSummary.length > 0 || Number(indent.transportCost) > 0 || Number(indent.otherCosts) > 0)) {
           await recordPurchaseOrderWalletExpense(tx, {
             userId: body.walletUserId || auth.actorUserId,
             submittedById: auth.actorUserId,
@@ -335,6 +366,8 @@ export async function PATCH(
             materialRequisitionId: indent.requisitionId,
             supplierName: savedPo.supplierName || indent.vendorName || null,
             totalAmount: total,
+            transportCost: Number(indent.transportCost || 0),
+            otherCosts: Number(indent.otherCosts || 0),
             materialsSummary: purchasedSummary,
             note: typeof body.notes === 'string' ? body.notes.trim() : undefined,
           })
@@ -416,6 +449,33 @@ export async function PATCH(
       rejectedBy: { select: { fullName: true } },
     },
   })
+
+  if (body.action === 'APPROVED') {
+    const [indentItems, siteAssignment] = await Promise.all([
+      prisma.materialIndentItem.findMany({
+        where: { indentId: po.indentId },
+        select: { requisitionItemId: true },
+      }),
+      prisma.leadAssignment.findFirst({
+        where: {
+          leadId: po.leadId,
+          department: { in: ['SITE_ENGINEER', 'ELECTRICIAN'] },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { userId: true },
+      }),
+    ])
+    const reqItemIds = indentItems.map((i) => i.requisitionItemId)
+    if (reqItemIds.length > 0) {
+      await prisma.materialRequisitionItem.updateMany({
+        where: { id: { in: reqItemIds }, status: 'BILLED' },
+        data: {
+          status: 'APPROVED',
+          ...(siteAssignment?.userId ? { responsibleUserId: siteAssignment.userId } : {}),
+        },
+      })
+    }
+  }
 
   if (body.action === 'APPROVED' && typeof body.disburseFromAccountId === 'string' && body.disburseFromAccountId) {
     try {
