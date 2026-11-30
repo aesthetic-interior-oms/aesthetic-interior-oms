@@ -99,6 +99,25 @@ export async function PATCH(
       }
 
       if (body.action === 'COMPLETE_PURCHASE') {
+        if (existing.purchaseOrder) {
+          if (existing.purchaseOrder.status === 'PENDING_LEAD_APPROVAL') {
+            throw new Error(
+              'Purchase Order must be verified by Procurement Leader / PC / Admin and approved by Accounts first',
+            )
+          }
+          if (existing.purchaseOrder.status === 'PENDING_ACCOUNTS_APPROVAL') {
+            throw new Error(
+              'Purchase Order is awaiting Accounts approval before purchase completion',
+            )
+          }
+          if (existing.purchaseOrder.status === 'REJECTED') {
+            throw new Error('Rejected Purchase Orders cannot be fulfilled')
+          }
+          if (existing.purchaseOrder.status === 'FULFILLED') {
+            throw new Error('Purchase Order is already fulfilled')
+          }
+        }
+
         const verifiedItems = Array.isArray(body.verifiedItems)
           ? (body.verifiedItems as Array<{
               indentItemId: string

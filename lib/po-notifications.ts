@@ -1,5 +1,49 @@
 import prisma from '@/lib/prisma'
 import { NotificationType } from '@/generated/prisma/client'
+import { sendPushToUser } from '@/lib/fcm-service'
+
+/**
+ * Create in-app DB notifications AND send FCM push notifications in parallel.
+ * Never throws so callers' main workflow cannot fail due to notification delivery.
+ */
+export async function notifyUsersWithPush(params: {
+  userIds: string[]
+  title: string
+  message: string
+  leadId?: string | null
+  type?: NotificationType
+  pushData?: Record<string, string>
+}) {
+  try {
+    const recipientIds = Array.from(new Set(params.userIds.filter(Boolean)))
+    if (recipientIds.length === 0) return
+
+    const notifType = params.type ?? NotificationType.LEAD_ASSIGNED_TO_YOU
+
+    await prisma.notification.createMany({
+      data: recipientIds.map((userId) => ({
+        userId,
+        ...(params.leadId ? { leadId: params.leadId } : {}),
+        type: notifType,
+        title: params.title,
+        message: params.message,
+        scheduledFor: new Date(),
+      })),
+    })
+
+    await Promise.allSettled(
+      recipientIds.map((userId) =>
+        sendPushToUser(userId, params.title, params.message, {
+          type: String(notifType),
+          ...(params.leadId ? { leadId: params.leadId } : {}),
+          ...(params.pushData ?? {}),
+        }),
+      ),
+    )
+  } catch (err) {
+    console.error('[notifyUsersWithPush] Failed:', err)
+  }
+}
 
 export async function notifyPOLeadVerifiers(params: {
   leadId: string
@@ -28,9 +72,11 @@ export async function notifyPOLeadVerifiers(params: {
                     name: {
                       in: [
                         'PROCUREMENT_TEAM_LEADER',
+                        'PROCUREMENT_LEADER',
                         'Procurement Team Leader',
                         'PROJECT_COORDINATOR',
                         'PROJECT_CORDINATOR',
+                        'ADMIN',
                       ],
                     },
                   },
@@ -42,7 +88,7 @@ export async function notifyPOLeadVerifiers(params: {
                 some: {
                   department: {
                     name: {
-                      in: ['PROJECT_COORDINATOR', 'PROJECT_CORDINATOR'],
+                      in: ['PROJECT_COORDINATOR', 'PROJECT_CORDINATOR', 'ADMIN'],
                     },
                   },
                 },
@@ -59,15 +105,12 @@ export async function notifyPOLeadVerifiers(params: {
     )
     if (recipientIds.length === 0) return
 
-    await prisma.notification.createMany({
-      data: recipientIds.map((userId) => ({
-        userId,
-        leadId: params.leadId,
-        type: NotificationType.LEAD_ASSIGNED_TO_YOU,
-        title: 'Purchase Order Verification Required',
-        message: `${creator?.fullName || 'Procurement'} created ${params.poNo} for ${lead?.name || 'project'} (৳${params.totalAmount.toLocaleString('en-BD')}). Please verify before forwarding to Accounts.`,
-        scheduledFor: new Date(),
-      })),
+    await notifyUsersWithPush({
+      userIds: recipientIds,
+      leadId: params.leadId,
+      title: 'Purchase Order Verification Required',
+      message: `${creator?.fullName || 'Procurement'} created ${params.poNo} for ${lead?.name || 'project'} (৳${params.totalAmount.toLocaleString('en-BD')}). Please verify before forwarding to Accounts.`,
+      pushData: { poNo: params.poNo },
     })
   } catch (err) {
     console.error('[notifyPOLeadVerifiers] Failed:', err)

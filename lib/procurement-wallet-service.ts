@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma'
 import { detectAccountCategoryForMaterial } from '@/lib/material-category-mapper'
+import { notifyUsersWithPush } from '@/lib/po-notifications'
 import {
   ProcurementWalletTxType,
   ProcurementPaidFrom,
@@ -355,7 +356,7 @@ export async function disburseProcurementAdvance(input: DisburseAdvanceInput) {
 
   const totalAmount = amount + charge
 
-  return await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     // 1. Verify Finance Account
     const financeAccount = await tx.financeAccount.findUnique({
       where: { id: input.financeAccountId },
@@ -451,6 +452,16 @@ export async function disburseProcurementAdvance(input: DisburseAdvanceInput) {
       newBalance: updatedAdvanceBalance,
     }
   })
+
+  if (input.userId !== input.recordedById) {
+    await notifyUsersWithPush({
+      userIds: [input.userId],
+      title: 'Wallet Balance Added',
+      message: `Accounts added ৳${amount.toLocaleString('en-BD')} to your procurement wallet (${input.paymentMethod || 'TRANSFER'}). New balance: ৳${result.newBalance.toLocaleString('en-BD')}.`,
+    })
+  }
+
+  return result
 }
 
 export type ReimburseExpenseInput = {

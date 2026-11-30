@@ -8,6 +8,7 @@ import {
   recordPurchaseOrderWalletExpense,
 } from '@/lib/procurement-wallet-service'
 import { detectAccountCategoryForMaterial } from '@/lib/material-category-mapper'
+import { notifyUsersWithPush } from '@/lib/po-notifications'
 
 export const runtime = 'nodejs'
 
@@ -98,18 +99,13 @@ export async function PATCH(
         },
       })
 
-      try {
-        await prisma.notification.create({
-          data: {
-            userId: po.createdById,
-            leadId: po.leadId,
-            type: NotificationType.LEAD_ASSIGNED_TO_YOU,
-            title: 'Purchase Order Rejected',
-            message: `${po.poNo} for ${po.lead.name} was rejected: "${reason}"`,
-            scheduledFor: new Date(),
-          },
-        })
-      } catch {}
+      await notifyUsersWithPush({
+        userIds: [po.createdById],
+        leadId: po.leadId,
+        title: 'Purchase Order Rejected',
+        message: `${po.poNo} for ${po.lead.name} was rejected: "${reason}"`,
+        pushData: { poNo: po.poNo },
+      })
 
       return NextResponse.json({ success: true, data: updated })
     }
@@ -144,15 +140,21 @@ export async function PATCH(
         select: { id: true },
       })
       if (accountsUsers.length > 0) {
-        await prisma.notification.createMany({
-          data: accountsUsers.map((u) => ({
-            userId: u.id,
-            leadId: po.leadId,
-            type: NotificationType.LEAD_ASSIGNED_TO_YOU,
-            title: 'Verified PO Ready for Accounts',
-            message: `${po.poNo} (${po.lead.name}) has been verified and forwarded to Accounts (৳${po.totalAmount.toLocaleString()}).`,
-            scheduledFor: new Date(),
-          })),
+        await notifyUsersWithPush({
+          userIds: accountsUsers.map((u) => u.id),
+          leadId: po.leadId,
+          title: 'Verified PO Ready for Accounts',
+          message: `${po.poNo} (${po.lead.name}) has been verified and forwarded to Accounts (৳${po.totalAmount.toLocaleString()}).`,
+          pushData: { poNo: po.poNo },
+        })
+      }
+      if (po.createdById !== auth.actorUserId) {
+        await notifyUsersWithPush({
+          userIds: [po.createdById],
+          leadId: po.leadId,
+          title: 'Purchase Order Verified',
+          message: `${po.poNo} (${po.lead.name}) was verified by Lead/PC and forwarded to Accounts.`,
+          pushData: { poNo: po.poNo },
         })
       }
     } catch {}
@@ -410,6 +412,36 @@ export async function PATCH(
         return savedPo
       })
 
+      // Notify PO creator, Lead/PC verifier, & assigned Site Engineers / Electricians / PC that purchase is completed
+      const siteAssignments = await prisma.leadAssignment.findMany({
+        where: {
+          leadId: po.leadId,
+          department: {
+            in: [
+              'SITE_ENGINEER',
+              'ELECTRICIAN',
+              'PROJECT_COORDINATOR',
+            ],
+          },
+        },
+        select: { userId: true },
+      })
+      const fulfillRecipients = [
+        po.createdById,
+        ...(po.leadVerifiedById ? [po.leadVerifiedById] : []),
+        ...siteAssignments.map((a) => a.userId),
+      ].filter((uid) => uid !== auth.actorUserId)
+
+      if (fulfillRecipients.length > 0) {
+        await notifyUsersWithPush({
+          userIds: fulfillRecipients,
+          leadId: po.leadId,
+          title: 'Purchase Completed',
+          message: `${updated.poNo} for ${po.lead.name} (৳${Number(updated.totalAmount).toLocaleString('en-BD')}) has been purchased and is ready for delivery.`,
+          pushData: { poNo: updated.poNo },
+        })
+      }
+
       return NextResponse.json({ success: true, data: updated })
     } catch (error) {
       return NextResponse.json(
@@ -491,6 +523,28 @@ export async function PATCH(
     } catch (disburseErr) {
       console.error('[PO Approval] Failed to auto-disburse advance:', disburseErr)
     }
+  }
+
+  // Notify Procurement creator (and Lead verifier if any) about Accounts decision
+  const decisionRecipients = [
+    po.createdById,
+    ...(po.leadVerifiedById ? [po.leadVerifiedById] : []),
+  ].filter((uid) => uid !== auth.actorUserId)
+
+  if (decisionRecipients.length > 0) {
+    await notifyUsersWithPush({
+      userIds: decisionRecipients,
+      leadId: po.leadId,
+      title:
+        body.action === 'APPROVED'
+          ? 'Purchase Order Approved by Accounts'
+          : 'Purchase Order Rejected by Accounts',
+      message:
+        body.action === 'APPROVED'
+          ? `${po.poNo} for ${po.lead.name} (৳${po.totalAmount.toLocaleString('en-BD')}) is approved! You can now complete the purchase.`
+          : `${po.poNo} for ${po.lead.name} was rejected by Accounts: "${body.rejectionReason?.trim() || ''}"`,
+      pushData: { poNo: po.poNo },
+    })
   }
 
   return NextResponse.json({ success: true, data: updated })
