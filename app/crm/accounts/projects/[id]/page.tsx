@@ -62,6 +62,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   FOLDING_DOOR: 'Folding Door',
   GLASS_PROFILE: 'Glass Profile',
   CIVIL_WORK: 'Civil Work',
+  RAW_MATERIALS: 'Raw Materials',
   OTHERS: 'Other Expenses',
 }
 
@@ -1524,7 +1525,7 @@ export default function ProjectDetailPage() {
                     ) : (
                       filteredTransactionsByDate.map((tx: any) => {
                         const isProcurement = tx.source === 'PROCUREMENT'
-                        const matList: { name?: string; qty?: number; unit?: string }[] = Array.isArray(tx.materialsSummary)
+                        const matList: { name?: string; materialName?: string; qty?: number; quantity?: number; unit?: string }[] = Array.isArray(tx.materialsSummary)
                           ? tx.materialsSummary
                           : []
                         return (
@@ -1563,9 +1564,13 @@ export default function ProjectDetailPage() {
                             )}
                             {isProcurement && matList.length > 0 && (
                               <div className="text-[10px] text-muted-foreground mt-0.5">
-                                {matList.slice(0, 2).map((m, i) => (
-                                  <span key={i}>{i > 0 ? ', ' : ''}{m.name}{m.qty ? ` ×${m.qty}` : ''}{m.unit ? ` ${m.unit}` : ''}</span>
-                                ))}
+                                {matList.slice(0, 2).map((m, i) => {
+                                  const matName = m.materialName || m.name
+                                  const matQty = m.quantity ?? m.qty
+                                  return (
+                                    <span key={i}>{i > 0 ? ', ' : ''}{matName}{matQty ? ` ×${matQty}` : ''}{m.unit ? ` ${m.unit}` : ''}</span>
+                                  )
+                                })}
                                 {matList.length > 2 && <span> +{matList.length - 2} more</span>}
                               </div>
                             )}

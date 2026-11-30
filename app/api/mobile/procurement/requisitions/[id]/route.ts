@@ -37,6 +37,39 @@ export async function GET(request: NextRequest, context: RouteContext) {
               },
             },
           },
+          indents: {
+            orderBy: { createdAt: 'desc' },
+            include: {
+              createdBy: {
+                select: { id: true, fullName: true },
+              },
+              purchaseOrder: {
+                select: { id: true, poNo: true, status: true, totalAmount: true },
+              },
+              items: {
+                orderBy: { billedAt: 'asc' },
+                include: {
+                  requisitionItem: {
+                    select: {
+                      id: true,
+                      materialName: true,
+                      specifications: true,
+                      workCategory: true,
+                      finalQuantity: true,
+                      unit: true,
+                      status: true,
+                      purchasedQuantity: true,
+                      purchasedAt: true,
+                      variantAttributes: true,
+                    },
+                  },
+                  billedBy: {
+                    select: { id: true, fullName: true },
+                  },
+                },
+              },
+            },
+          },
         },
       }),
       prisma.supplier.findMany({

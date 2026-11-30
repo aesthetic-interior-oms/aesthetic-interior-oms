@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { NotificationType } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { canVerifyConveyance, getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
+import { sendPushToUser } from '@/lib/fcm-service'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -70,6 +72,54 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       reviewedById: actor.id,
       reviewedAt: new Date(),
     } })
+
+    // Notify requester (in-app DB + FCM push)
+    try {
+      const displayAmount = (
+        status === 'APPROVED'
+          ? resolvedApprovedAmount
+          : (updated.approvedAmount ?? current.amount)
+      ).toLocaleString('en-BD', { maximumFractionDigits: 2 })
+
+      const notifTitle =
+        status === 'APPROVED'
+          ? 'Conveyance Request Approved'
+          : status === 'PAID'
+            ? 'Conveyance Paid'
+            : 'Conveyance Request Rejected'
+
+      const notifMessage =
+        status === 'APPROVED'
+          ? `Your conveyance request for ${current.clientName} (৳${displayAmount}) has been approved.`
+          : status === 'PAID'
+            ? `Your conveyance request for ${current.clientName} (৳${displayAmount}) has been marked as paid.`
+            : `Your conveyance request for ${current.clientName} was rejected.${note ? ` Note: ${note}` : ''}`
+
+      const fcmType =
+        status === 'APPROVED'
+          ? 'CONVEYANCE_APPROVED'
+          : status === 'PAID'
+            ? 'CONVEYANCE_PAID'
+            : 'CONVEYANCE_REJECTED'
+
+      await prisma.notification.create({
+        data: {
+          userId: current.requesterId,
+          type: NotificationType.LEAD_ASSIGNED_TO_YOU,
+          title: notifTitle,
+          message: notifMessage,
+          scheduledFor: new Date(),
+        },
+      })
+
+      await sendPushToUser(current.requesterId, notifTitle, notifMessage, {
+        type: fcmType,
+        conveyanceId: id,
+      })
+    } catch (notifErr) {
+      console.error('[PATCH /api/conveyance/[id]] Failed to notify requester:', notifErr)
+    }
+
     return NextResponse.json({ success: true, request: updated })
   } catch (error) {
     if (typeof error === 'object' && error && 'code' in error && error.code === 'P2002') return NextResponse.json({ success: false, error: 'That voucher number is already in use.' }, { status: 409 })

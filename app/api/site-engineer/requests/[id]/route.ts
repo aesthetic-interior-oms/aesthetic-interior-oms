@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { LeadAssignmentDepartment, LeadSiteWorkRequestStatus, NotificationType } from '@/generated/prisma/client'
+import { sendPushToUser } from '@/lib/fcm-service'
 
 export const dynamic = 'force-dynamic'
 
@@ -182,6 +183,20 @@ export async function PATCH(
             scheduledFor: now,
           })),
         })
+        await Promise.allSettled(
+          engineerIdsToAssign.map((engId) =>
+            sendPushToUser(
+              engId,
+              'Assigned to Site Project',
+              `You have been assigned as Site Engineer for ${existingRequest.lead.name}.`,
+              {
+                type: 'SITE_ENGINEER_ASSIGNED',
+                leadId: existingRequest.leadId,
+                leadName: existingRequest.lead.name,
+              },
+            ),
+          ),
+        )
       } catch (notifErr) {
         console.error('Failed to notify site engineers:', notifErr)
       }

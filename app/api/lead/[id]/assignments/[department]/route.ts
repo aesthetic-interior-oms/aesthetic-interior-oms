@@ -735,6 +735,29 @@ export async function PUT(
       }
     }
 
+    if (department === 'SITE_ENGINEER') {
+      try {
+        await prisma.notification.create({
+          data: {
+            userId: user.id,
+            leadId: lead.id,
+            type: 'LEAD_ASSIGNED_TO_YOU',
+            title: 'Site project assigned to you',
+            message: `${lead.name} has been assigned to you for site execution.`,
+            scheduledFor: new Date(),
+          },
+        })
+        await sendPushToUser(
+          user.id,
+          'Site project assigned to you',
+          `${lead.name} has been assigned to you for site execution.`,
+          { type: 'SITE_ENGINEER_ASSIGNED', leadId: lead.id, leadName: lead.name },
+        )
+      } catch (notificationError) {
+        console.error('[PUT /api/lead/[id]/assignments/[department]] Failed to notify site engineer:', notificationError)
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: assignment,

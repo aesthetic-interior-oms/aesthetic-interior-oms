@@ -92,7 +92,7 @@ type Project = {
   location: string | null
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
+const MANUAL_EXPENSE_CATEGORIES: Record<string, string> = {
   RAW_MATERIALS: 'Raw Materials (Wood, Board, etc.)',
   HARDWARE: 'Hardware & Fittings',
   TRANSPORT_LABOR: 'Transport & Labor (Coolie/Van)',
@@ -100,6 +100,29 @@ const CATEGORY_LABELS: Record<string, string> = {
   SITE_EXPENSE: 'Site Tools & Consumables',
   VENDOR_PAYMENT: 'Vendor Partial Advance',
   OTHER: 'Other General Expense',
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  ...MANUAL_EXPENSE_CATEGORIES,
+  BOARD_MATERIAL: 'Board Material (Site/Factory)',
+  PASTING_BILL: 'Pasting Bill',
+  FARING: 'Faring',
+  HPL: 'HPL',
+  LINER: 'Liner',
+  LUBER: 'Luber',
+  ACRYLIC: 'Acrylic',
+  ELECTRIC_ITEM: 'Electric Items',
+  LIGHTING: 'Lighting',
+  GLASS: 'Glass',
+  GLASS_PROFILE: 'Glass Profile',
+  TRANSPORT_COST: 'Transport & Labor Cost',
+  PAINT_MATERIALS: 'Paint Materials',
+  DOOR: 'Door Purchase',
+  FOLDING_DOOR: 'Folding Door',
+  TILES_PURCHASE: 'Tiles Purchase',
+  CIVIL_WORK: 'Civil Work',
+  MATERIAL_COST: 'Material Cost',
+  OTHERS: 'Other Expenses',
 }
 
 const PAYMENT_METHODS = [
@@ -497,7 +520,7 @@ export default function ProcurementFinancePage() {
                         <SelectValue placeholder="Select category" />
                       </SelectTrigger>
                       <SelectContent>
-                        {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                        {Object.entries(MANUAL_EXPENSE_CATEGORIES).map(([key, label]) => (
                           <SelectItem key={key} value={key} className="text-xs">
                             {label}
                           </SelectItem>

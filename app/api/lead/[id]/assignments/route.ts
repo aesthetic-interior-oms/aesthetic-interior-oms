@@ -481,6 +481,29 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
     }
 
+    if (department === 'SITE_ENGINEER') {
+      try {
+        await prisma.notification.create({
+          data: {
+            userId: user.id,
+            leadId: lead.id,
+            type: 'LEAD_ASSIGNED_TO_YOU',
+            title: isUpdate ? 'Site project reassigned to you' : 'New site project assigned',
+            message: `${lead.name} has been assigned to you for site execution.`,
+            scheduledFor: new Date(),
+          },
+        })
+        await sendPushToUser(
+          user.id,
+          isUpdate ? 'Site project reassigned to you' : 'New site project assigned',
+          `${lead.name} has been assigned to you for site execution.`,
+          { type: 'SITE_ENGINEER_ASSIGNED', leadId: lead.id, leadName: lead.name },
+        )
+      } catch (notificationError) {
+        console.error('[POST /api/lead/[id]/assignments] Failed to notify Site Engineer:', notificationError)
+      }
+    }
+
     if (hasVisitsToReassign) {
       try {
         await sendPushToUser(
