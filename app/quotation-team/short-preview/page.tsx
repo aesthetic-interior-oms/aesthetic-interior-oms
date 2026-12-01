@@ -2,7 +2,7 @@ import { ShortQuotationLivePreview } from '@/components/crm/quotation/short-quot
 import type { ShortPreviewContext } from '@/lib/short-quotation-preview-sync'
 
 type ShortPreviewPageProps = {
-  searchParams: Promise<{ context?: string; id?: string; packageTier?: string; download?: string }>
+  searchParams: Promise<{ context?: string; id?: string; packageTier?: string; draftKey?: string; download?: string }>
 }
 
 export default async function ShortPreviewPage({ searchParams }: ShortPreviewPageProps) {
@@ -10,6 +10,7 @@ export default async function ShortPreviewPage({ searchParams }: ShortPreviewPag
   const context: ShortPreviewContext = params.context === 'playground' ? 'playground' : 'lead'
   const contextId = params.id?.trim() || (context === 'playground' ? 'playground' : '')
   const packageTier = params.packageTier?.trim()
+  const draftKey = params.draftKey?.trim() || undefined
   const autoDownload = params.download === 'true' || params.download === '1'
 
   if (!contextId) {
@@ -25,6 +26,7 @@ export default async function ShortPreviewPage({ searchParams }: ShortPreviewPag
       context={context}
       contextId={contextId}
       packageTier={packageTier}
+      draftKey={draftKey}
       autoDownload={autoDownload}
     />
   )

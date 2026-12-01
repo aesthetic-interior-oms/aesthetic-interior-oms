@@ -223,6 +223,7 @@ export function QuotationMaker({
   const [saveAsName, setSaveAsName] = useState('')
   const [savingAs, setSavingAs] = useState(false)
   const [savingVersion, setSavingVersion] = useState(false)
+  const [deletingVersionKey, setDeletingVersionKey] = useState<string | null>(null)
   const [newVersionDialogOpen, setNewVersionDialogOpen] = useState(false)
   const [newVersionName, setNewVersionName] = useState('')
   const [newVersionType, setNewVersionType] = useState<QuotationFileType>('STANDARD')
@@ -610,9 +611,9 @@ export function QuotationMaker({
           const found = data.availableSlots?.find((item) => item.slotIndex === sIndex)
           return {
             slotIndex: sIndex,
-            title: getDetailVersionTitle(sIndex),
+            title: found?.title?.trim() || getDetailVersionTitle(sIndex),
             grandTotal: found?.grandTotal ?? 0,
-            exists: true,
+            exists: Boolean(found?.exists),
           }
         })
         setAvailableSlots(filledSlots)
@@ -627,7 +628,9 @@ export function QuotationMaker({
       const sqftStr = source.projectSqft ? String(source.projectSqft) : ''
       setProjectSqft(sqftStr)
       const normContent = normalizeQuotationContent(withDetailQuotationDefaults(source.content))
-      normContent.versionTitle = getDetailVersionTitle(targetSlot)
+      if (!normContent.versionTitle?.trim()) {
+        normContent.versionTitle = getDetailVersionTitle(targetSlot)
+      }
       setContent(normContent)
       lastSavedSnapshotRef.current = JSON.stringify({ content: normContent, projectSqft: sqftStr, quotationType: validQType })
     } catch (error) {
@@ -771,15 +774,19 @@ export function QuotationMaker({
   }, [content, projectSqft, quotationType])
 
   const handleSwitchSlot = useCallback((targetSlot: number) => {
-    if (targetSlot === slotIndex) return
+    if (targetSlot === slotIndex && !activeVersionKey) return
     if (isDirty) {
       setPendingSlotIndex(targetSlot)
       setUnsavedSwitchModalOpen(true)
     } else {
-      setSlotIndex(targetSlot)
-      void loadDraft(targetSlot)
+      setActiveVersionKey(null)
+      if (targetSlot === slotIndex) {
+        void loadDraft(targetSlot)
+      } else {
+        setSlotIndex(targetSlot)
+      }
     }
-  }, [isDirty, slotIndex, loadDraft])
+  }, [isDirty, slotIndex, activeVersionKey, loadDraft])
 
   useEffect(() => {
     if (!content || !totals) return
@@ -795,6 +802,7 @@ export function QuotationMaker({
         context: previewContext,
         contextId: previewContextId,
         slotIndex,
+        draftKey: activeVersionKey ?? undefined,
         clientName: content.clientName || leadName,
         clientAddress: effectiveClientAddress,
         quotationType,
@@ -804,7 +812,7 @@ export function QuotationMaker({
       })
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [content, totals, quotationType, projectSqft, leadName, effectiveClientAddress, previewContext, previewContextId, slotIndex])
+  }, [content, totals, quotationType, projectSqft, leadName, effectiveClientAddress, previewContext, previewContextId, slotIndex, activeVersionKey])
 
   const updateLineItem = (lineId: string, patch: Partial<QuotationLineItem>) => {
     setContent((prev) => {
@@ -896,13 +904,27 @@ export function QuotationMaker({
   }
 
   const removeFloor = (floorId: string) => {
-    const itemCount = content?.lineItems.filter((line) => line.sectionId === floorId).length ?? 0
+    const floorLines = content?.lineItems.filter((line) => line.sectionId === floorId) ?? []
+    if (isPostAgreement && floorLines.some((line) => protectedItemIds.has(line.id))) {
+      toast.error(
+        'This floor contains existing Agreement Quotation products that cannot be permanently deleted. Uncheck those items to disable them instead.',
+      )
+      return
+    }
+    const itemCount = floorLines.length
     if (itemCount > 0 && !window.confirm(`This floor contains ${itemCount} item(s). Delete the floor and all of its items?`)) return
     setContent((prev) => (prev ? removeFloorFromContent(prev, floorId) : prev))
   }
 
   const removeArea = (areaId: string) => {
-    const itemCount = content?.lineItems.filter((line) => line.areaId === areaId).length ?? 0
+    const areaLines = content?.lineItems.filter((line) => line.areaId === areaId) ?? []
+    if (isPostAgreement && areaLines.some((line) => protectedItemIds.has(line.id))) {
+      toast.error(
+        'This area contains existing Agreement Quotation products that cannot be permanently deleted. Uncheck those items to disable them instead.',
+      )
+      return
+    }
+    const itemCount = areaLines.length
     if (itemCount > 0 && !window.confirm(`This area contains ${itemCount} item(s). Delete the area and all of its items?`)) return
     setContent((prev) => (prev ? removeAreaFromContent(prev, areaId) : prev))
   }
@@ -1008,6 +1030,7 @@ export function QuotationMaker({
         context: previewContext,
         contextId: previewContextId,
         slotIndex,
+        draftKey: activeVersionKey ?? undefined,
         clientName: content.clientName || leadName,
         clientAddress: effectiveClientAddress,
         quotationType,
@@ -1018,7 +1041,13 @@ export function QuotationMaker({
     }
     const isQuotationTeam = pathname.startsWith('/quotation-team')
     const layout = isQuotationTeam ? 'standard' : 'compact'
-    const url = buildDetailPreviewUrl({ context: previewContext, contextId: previewContextId, slotIndex, layout })
+    const url = buildDetailPreviewUrl({
+      context: previewContext,
+      contextId: previewContextId,
+      slotIndex,
+      draftKey: activeVersionKey ?? undefined,
+      layout,
+    })
     void window.open(url, '_blank', 'noopener,noreferrer')
   }
 
@@ -1041,8 +1070,12 @@ export function QuotationMaker({
     try {
       const projectSqftValue = projectSqft.trim() ? Number(projectSqft.replace(/,/g, '')) : null
       const activeTargetSlots = availableSlots.map((s) => s.slotIndex)
-
-      const savedVersionContent = { ...normalized, versionTitle: getDetailVersionTitle(slotIndex) }
+      const currentSlotTitle = availableSlots.find((s) => s.slotIndex === slotIndex)?.title || getDetailVersionTitle(slotIndex)
+      const slotVersionTitle =
+        !allSlots && !activeVersionKey && normalized.versionTitle?.trim()
+          ? normalized.versionTitle.trim()
+          : currentSlotTitle
+      const savedVersionContent = { ...normalized, versionTitle: slotVersionTitle }
 
       if (isPlayground) {
         if (allSlots) {
@@ -1074,7 +1107,7 @@ export function QuotationMaker({
           setAvailableSlots((prev) =>
             prev.map((item) => (item.slotIndex === slotIndex ? { ...item, grandTotal: totals?.grandTotal ?? item.grandTotal, exists: true } : item))
           )
-          toast.success(`Saved ${getDetailVersionTitle(slotIndex)} version`)
+          toast.success(`Saved ${slotVersionTitle} version`)
         }
         setContent(savedVersionContent)
         lastSavedSnapshotRef.current = JSON.stringify({ content: savedVersionContent, projectSqft, quotationType })
@@ -1099,8 +1132,10 @@ export function QuotationMaker({
       if (!response.ok || !payload?.success) {
         throw new Error(payload?.error ?? 'Failed to save quotation')
       }
-      setContent(savedVersionContent)
-      lastSavedSnapshotRef.current = JSON.stringify({ content: savedVersionContent, projectSqft, quotationType })
+      if (!activeVersionKey) {
+        setContent(savedVersionContent)
+        lastSavedSnapshotRef.current = JSON.stringify({ content: savedVersionContent, projectSqft, quotationType })
+      }
       setAvailableSlots((prev) =>
         prev.map((item) => {
           if (allSlots || item.slotIndex === slotIndex) {
@@ -1109,27 +1144,14 @@ export function QuotationMaker({
           return item
         })
       )
-      toast.success(allSlots ? 'Quotation saved in all versions' : `Saved ${getDetailVersionTitle(slotIndex)} version`)
+      toast.success(allSlots ? 'Quotation saved in all versions' : `Saved to ${slotVersionTitle}`)
       onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save quotation')
     } finally {
       setSaving(false)
     }
-  }, [canEdit, content, isPlayground, leadId, projectSqft, quotationType, slotIndex, availableSlots, loadDraft, onDraftSaved])
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault()
-        if (!saving) void saveDraft()
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [saving, saveDraft])
-
+  }, [canEdit, content, isPlayground, leadId, projectSqft, quotationType, slotIndex, availableSlots, activeVersionKey, totals?.grandTotal, onDraftSaved])
 
   const startWork = async () => {
     setStartingWork(true)
@@ -1141,6 +1163,7 @@ export function QuotationMaker({
       }
       toast.success('Quotation work started')
       await loadDraft()
+      onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to start quotation work')
     } finally {
@@ -1185,14 +1208,20 @@ export function QuotationMaker({
       if (draftContent && isDetailQuotationContent(draftContent)) {
         const norm = normalizeQuotationContent(withDetailQuotationDefaults(draftContent))
         norm.versionTitle = version.versionTitle
-        setContent(norm)
-        setActiveVersionKey(version.draftKey)
+        const rawSqft = payload.data.draft.projectSqft
+        const sqftStr = typeof rawSqft === 'number' && Number.isFinite(rawSqft) && rawSqft > 0 ? String(rawSqft) : ''
+        let nextQType: QuotationFileType = quotationType
         if (payload.data.draft.quotationType) {
           const qType = payload.data.draft.quotationType
           if (qType === 'BASIC' || qType === 'STANDARD' || qType === 'PREMIUM' || qType === 'MIXED') {
-            setQuotationType(qType)
+            nextQType = qType
           }
         }
+        setProjectSqft(sqftStr)
+        setQuotationType(nextQType)
+        setContent(norm)
+        setActiveVersionKey(version.draftKey)
+        lastSavedSnapshotRef.current = JSON.stringify({ content: norm, projectSqft: sqftStr, quotationType: nextQType })
         toast.success(`Loaded version: "${version.versionTitle}"`)
       } else {
         toast.error('Version content could not be parsed as detail quotation.')
@@ -1206,20 +1235,22 @@ export function QuotationMaker({
 
   // ─── Version: Save As (new named version) ───────────────────────────────────
   const handleSaveAs = async () => {
-    if (!content || !canEdit || !saveAsName.trim()) return
+    const trimmedName = saveAsName.trim()
+    if (!content || !canEdit || !trimmedName) return
     setSavingAs(true)
     try {
       const normalized = normalizeQuotationContent(content)
+      const nextContent = { ...normalized, versionTitle: trimmedName }
       const projectSqftValue = projectSqft.trim() ? Number(projectSqft.replace(/,/g, '')) : null
       const res = await fetch(`/api/lead/${leadId}/quotation-versions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          versionTitle: saveAsName.trim(),
+          versionTitle: trimmedName,
           documentType: 'detail',
           quotationType,
           projectSqft: projectSqftValue,
-          content: normalized,
+          content: nextContent,
         }),
       })
       const payload = await res.json()
@@ -1231,10 +1262,12 @@ export function QuotationMaker({
         }
         return
       }
+      setContent(nextContent)
       setActiveVersionKey(payload.data.draftKey)
+      lastSavedSnapshotRef.current = JSON.stringify({ content: nextContent, projectSqft, quotationType })
       setSaveAsDialogOpen(false)
       setSaveAsName('')
-      toast.success(`Version "${saveAsName.trim()}" saved`)
+      toast.success(`Version "${trimmedName}" saved`)
       onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save version')
@@ -1265,13 +1298,34 @@ export function QuotationMaker({
       if (!res.ok || !payload?.success) {
         throw new Error(payload?.error ?? 'Failed to update version')
       }
+      const savedTitle = typeof payload?.data?.versionTitle === 'string' ? payload.data.versionTitle : normalized.versionTitle
+      const savedContent = savedTitle ? { ...normalized, versionTitle: savedTitle } : normalized
+      setContent(savedContent)
+      lastSavedSnapshotRef.current = JSON.stringify({ content: savedContent, projectSqft, quotationType })
       toast.success('Version updated successfully')
+      onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save version')
     } finally {
       setSavingVersion(false)
     }
-  }, [content, canEdit, activeVersionKey, leadId, quotationType, projectSqft])
+  }, [content, canEdit, activeVersionKey, leadId, quotationType, projectSqft, onDraftSaved])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        if (activeVersionKey) {
+          if (!savingVersion) void handleSaveVersion()
+        } else if (!saving) {
+          void saveDraft()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [activeVersionKey, saving, savingVersion, saveDraft, handleSaveVersion])
 
   // ─── Submit as New Immutable Version (Post-Agreement / Version History) ──────
   const handleSubmitNewVersion = async () => {
@@ -1320,17 +1374,18 @@ export function QuotationMaker({
 
   // ─── Version: Create New Blank Version (Quotation Team) ─────────────────────
   const handleCreateBlankVersion = async () => {
-    if (!newVersionName.trim() || !canEdit) return
+    const trimmedName = newVersionName.trim()
+    if (!trimmedName || !canEdit) return
     setCreatingBlankVersion(true)
     try {
       const def = buildDefaultFloorDetailContent()
-      def.versionTitle = newVersionName.trim()
+      def.versionTitle = trimmedName
       const projectSqftValue = projectSqft.trim() ? Number(projectSqft.replace(/,/g, '')) : null
       const res = await fetch(`/api/lead/${leadId}/quotation-versions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          versionTitle: newVersionName.trim(),
+          versionTitle: trimmedName,
           documentType: 'detail',
           quotationType: newVersionType,
           projectSqft: projectSqftValue,
@@ -1346,18 +1401,52 @@ export function QuotationMaker({
         }
         return
       }
+      const nextSqftStr =
+        typeof payload.data?.projectSqft === 'number' && Number.isFinite(payload.data.projectSqft) && payload.data.projectSqft > 0
+          ? String(payload.data.projectSqft)
+          : projectSqft
+      setProjectSqft(nextSqftStr)
       setActiveVersionKey(payload.data.draftKey)
       setQuotationType(newVersionType)
       setContent(def)
+      lastSavedSnapshotRef.current = JSON.stringify({ content: def, projectSqft: nextSqftStr, quotationType: newVersionType })
       setNewVersionDialogOpen(false)
       setNewVersionName('')
       setVersionsDialogOpen(false)
-      toast.success(`Created new version "${newVersionName.trim()}" from blank template`)
+      toast.success(`Created new version "${trimmedName}" from blank template`)
       onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to create version')
     } finally {
       setCreatingBlankVersion(false)
+    }
+  }
+
+  // ─── Version: Delete a named version ─────────────────────────────────────────
+  const handleDeleteVersion = async (version: { draftKey: string; versionTitle: string }) => {
+    if (!canEdit || isPlayground) return
+    if (!window.confirm(`Delete quotation version "${version.versionTitle}"? This cannot be undone.`)) return
+    setDeletingVersionKey(version.draftKey)
+    try {
+      const res = await fetch(
+        `/api/lead/${leadId}/quotation-versions?draftKey=${encodeURIComponent(version.draftKey)}`,
+        { method: 'DELETE' },
+      )
+      const payload = await res.json()
+      if (!res.ok || !payload?.success) {
+        throw new Error(payload?.error ?? 'Failed to delete version')
+      }
+      setVersionsList((prev) => prev.filter((v) => v.draftKey !== version.draftKey))
+      if (activeVersionKey === version.draftKey) {
+        setActiveVersionKey(null)
+        void loadDraft(slotIndex)
+      }
+      toast.success(`Deleted version "${version.versionTitle}"`)
+      onDraftSaved?.()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to delete version')
+    } finally {
+      setDeletingVersionKey(null)
     }
   }
 
@@ -1518,15 +1607,15 @@ return (
             </div>
           </div>
 
-          {/* Quotation Version Tabs (3 Versions Always Present) */}
+          {/* Package Option Tabs (3 Base Tiers Always Present) */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-amber-200/60 pt-4 print:hidden">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs font-bold uppercase tracking-wider text-amber-950">
-                Quotation Versions:
+                Package Options:
               </span>
               <div className="flex flex-wrap items-center gap-2.5">
                 {availableSlots.map((s) => {
-                  const isActive = s.slotIndex === slotIndex
+                  const isActive = !activeVersionKey && s.slotIndex === slotIndex
                   return (
                     <button
                       key={s.slotIndex}
@@ -1668,9 +1757,13 @@ return (
               </Button>
             ) : null}
 
-            <Button type="button" variant="outline" disabled={!canEdit || saving} onClick={() => void saveDraft(false)}>
+            <Button type="button" variant={activeVersionKey ? 'outline' : 'default'} disabled={!canEdit || saving} onClick={() => void saveDraft(false)}>
               <Save className="mr-1.5 h-4 w-4" />
-              {saving ? 'Saving...' : 'Save'}
+              {saving
+                ? 'Saving...'
+                : activeVersionKey
+                  ? `Save to ${availableSlots.find((s) => s.slotIndex === slotIndex)?.title || getDetailVersionTitle(slotIndex)}`
+                  : 'Save'}
             </Button>
             <Button
               type="button"
@@ -2047,10 +2140,17 @@ return (
             <Plus className="mr-1.5 h-4 w-4" />
             Add Area
           </Button>
-          <Button type="button" size="sm" disabled={!canEdit || saving} onClick={() => void saveDraft()}>
-            <Save className="mr-1.5 h-4 w-4" />
-            {saving ? 'Saving...' : 'Save'}
-          </Button>
+          {activeVersionKey ? (
+            <Button type="button" size="sm" disabled={!canEdit || savingVersion} onClick={() => void handleSaveVersion()}>
+              <Save className="mr-1.5 h-4 w-4" />
+              {savingVersion ? 'Saving Version...' : 'Save Version'}
+            </Button>
+          ) : (
+            <Button type="button" size="sm" disabled={!canEdit || saving} onClick={() => void saveDraft()}>
+              <Save className="mr-1.5 h-4 w-4" />
+              {saving ? 'Saving...' : 'Save'}
+            </Button>
+          )}
           <Button type="button" size="sm" variant="outline" onClick={openLivePreviewTab}>
             <ExternalLink className="mr-1.5 h-4 w-4" />
             Live Preview
@@ -2225,11 +2325,16 @@ return (
       <Dialog open={unsavedSwitchModalOpen} onOpenChange={setUnsavedSwitchModalOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg font-bold">Unsaved Changes in {getDetailVersionTitle(slotIndex)}</DialogTitle>
+            <DialogTitle className="text-lg font-bold">
+              Unsaved Changes in {activeVersionKey ? (content?.versionTitle || 'Current Version') : getDetailVersionTitle(slotIndex)}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-2 py-2 text-sm text-muted-foreground">
             <p>
-              You have unsaved changes in the <strong>{getDetailVersionTitle(slotIndex)}</strong> version. What would you like to do before switching to <strong>{pendingSlotIndex ? getDetailVersionTitle(pendingSlotIndex) : 'the selected'}</strong> version?
+              You have unsaved changes in the{' '}
+              <strong>{activeVersionKey ? (content?.versionTitle || 'Current Version') : getDetailVersionTitle(slotIndex)}</strong> version.
+              What would you like to do before switching to{' '}
+              <strong>{pendingSlotIndex ? getDetailVersionTitle(pendingSlotIndex) : 'the selected'}</strong> version?
             </p>
           </div>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end pt-2">
@@ -2251,8 +2356,12 @@ return (
                 if (pendingSlotIndex !== null) {
                   const target = pendingSlotIndex
                   setPendingSlotIndex(null)
-                  setSlotIndex(target)
-                  void loadDraft(target)
+                  setActiveVersionKey(null)
+                  if (target === slotIndex) {
+                    void loadDraft(target)
+                  } else {
+                    setSlotIndex(target)
+                  }
                 }
               }}
             >
@@ -2261,19 +2370,27 @@ return (
             <Button
               type="button"
               className="bg-amber-600 hover:bg-amber-700 text-white"
-              disabled={saving}
+              disabled={saving || savingVersion}
               onClick={async () => {
                 setUnsavedSwitchModalOpen(false)
                 if (pendingSlotIndex !== null) {
                   const target = pendingSlotIndex
                   setPendingSlotIndex(null)
-                  await saveDraft(false)
-                  setSlotIndex(target)
-                  void loadDraft(target)
+                  if (activeVersionKey) {
+                    await handleSaveVersion()
+                    setActiveVersionKey(null)
+                  } else {
+                    await saveDraft(false)
+                  }
+                  if (target === slotIndex) {
+                    void loadDraft(target)
+                  } else {
+                    setSlotIndex(target)
+                  }
                 }
               }}
             >
-              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {saving || savingVersion ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Save & Switch
             </Button>
           </div>
@@ -2484,6 +2601,15 @@ return (
               (added, removed, and modified products). Previous versions and the active Agreement
               Quotation remain unchanged until promoted.
             </p>
+            {!isPostAgreement && leadSubStatus !== 'QUOTATION_WORKING' ? (
+              <p className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                Pre-agreement review submissions require the lead status to be <strong>Quotation Working</strong> (click <strong>Start Work</strong> first). To save an alternate draft without submitting for review, use <strong>Save As Version</strong> instead.
+              </p>
+            ) : !isPostAgreement ? (
+              <p className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-200">
+                Note: Submitting on a pre-agreement lead sends this quotation to Senior CRM Review Center and marks quotation work as completed. To save an editable copy while still working, use <strong>Save As Version</strong>.
+              </p>
+            ) : null}
             <div className="space-y-1.5">
               <label htmlFor="submit-version-name-input" className="text-xs font-semibold">
                 Quotation Version Name (optional — auto-suggested if blank)
@@ -2520,7 +2646,7 @@ return (
             <Button
               type="button"
               className="bg-emerald-600 text-white hover:bg-emerald-700"
-              disabled={submittingNewVersion}
+              disabled={submittingNewVersion || (!isPostAgreement && leadSubStatus !== 'QUOTATION_WORKING')}
               onClick={() => void handleSubmitNewVersion()}
             >
               {submittingNewVersion ? (
@@ -2655,7 +2781,7 @@ return (
                             ৳ {ver.grandTotal.toLocaleString('en-IN')}
                           </div>
                         </div>
-                        <div>
+                        <div className="flex items-center gap-1.5">
                           {isCurrent ? (
                             <Button size="sm" variant="secondary" disabled className="h-8 text-xs font-semibold cursor-default opacity-80">
                               Loaded
@@ -2670,6 +2796,23 @@ return (
                               Open Version
                             </Button>
                           )}
+                          {canEdit ? (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                              disabled={deletingVersionKey === ver.draftKey}
+                              onClick={() => void handleDeleteVersion(ver)}
+                              title={`Delete "${ver.versionTitle}"`}
+                            >
+                              {deletingVersionKey === ver.draftKey ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          ) : null}
                         </div>
                       </div>
                     </div>

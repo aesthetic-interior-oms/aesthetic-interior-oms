@@ -172,7 +172,10 @@ export async function GET(request: NextRequest) {
     })
 
     const data = leads.map((lead) => {
+      const nonVersionDrafts = lead.quotationDrafts.filter((draft) => !draft.draftKey.includes('version:'))
       const detailDraft =
+        nonVersionDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
+        nonVersionDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
         lead.quotationDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
         lead.quotationDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
         null

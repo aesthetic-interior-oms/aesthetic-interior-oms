@@ -255,9 +255,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
       )
     }
 
-    // Check uniqueness: version names must be unique across ALL quotation versions for this lead
+    // Check uniqueness: version names must be unique across named versions for this lead
     const titleLower = versionTitle.toLowerCase()
     const conflictingDraft = lead.quotationDrafts.find((draft) => {
+      if (!draft.draftKey.includes('version:')) return false
       const c = draft.content as Record<string, unknown>
       if (typeof c.versionTitle !== 'string') return false
       return c.versionTitle.trim().toLowerCase() === titleLower
@@ -270,45 +271,19 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
 
     // Sanitize title for use in draftKey (lowercase, replace spaces/special chars with -)
-    const sanitizedKey = versionTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80)
+    const sanitizedSlug = versionTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 80)
+    const sanitizedKey = sanitizedSlug || `v-${Date.now().toString(36)}`
     const baseDraftKey = `${documentType}:version:${sanitizedKey}`
 
-    // Ensure the base key itself is unique (in case two different titles sanitize to the same key)
-    const keyConflict = lead.quotationDrafts.find((d) => d.draftKey === baseDraftKey)
-    if (keyConflict) {
-      // Append a short random suffix
+    const existingKeys = new Set(lead.quotationDrafts.map((d) => d.draftKey))
+    let finalKey = baseDraftKey
+    while (existingKeys.has(finalKey)) {
       const suffix = Math.random().toString(36).slice(2, 6)
-      // We won't block — just append suffix silently
-      const finalKey = `${baseDraftKey}-${suffix}`
-      const contentToSave = { ...(content as object), versionTitle }
-      const isShort = isShortQuotationContent(content)
-      let grandTotal = 0
-      if (isShort) {
-        try {
-          const summary = buildShortQuotationSummary(normalizeShortQuotationContent(content as ShortQuotationContent))
-          grandTotal = summary.grandTotal
-        } catch { /* ignore */ }
-      } else if (isDetailQuotationContent(content)) {
-        try {
-          const totals = calculateQuotationTotals(normalizeQuotationContent(content as QuotationDraftContent))
-          grandTotal = totals.grandTotal
-        } catch { /* ignore */ }
-      }
-      const projectSqftValue = typeof body.projectSqft === 'number' ? body.projectSqft : lead.visits[0]?.projectSqft ?? null
-      const saved = await prisma.quotationDraft.create({
-        data: {
-          leadId: lead.id,
-          draftKey: finalKey,
-          createdById: authResult.actorUserId,
-          updatedById: authResult.actorUserId,
-          quotationType: typeof body.quotationType === 'string' ? body.quotationType : 'STANDARD',
-          projectSqft: projectSqftValue,
-          content: contentToSave,
-          grandTotal,
-          status: 'DRAFT',
-        },
-      })
-      return NextResponse.json({ success: true, data: { id: saved.id, draftKey: finalKey, versionTitle }, message: 'Version saved' })
+      finalKey = `${baseDraftKey}-${suffix}`
     }
 
     const contentToSave = { ...(content as object), versionTitle }
@@ -325,13 +300,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
         grandTotal = totals.grandTotal
       } catch { /* ignore */ }
     }
-    const projectSqftValue = typeof body.projectSqft === 'number' ? body.projectSqft : lead.visits[0]?.projectSqft ?? null
-    const quotationTypeStr = typeof body.quotationType === 'string' ? body.quotationType : 'STANDARD'
+    const projectSqftValue = typeof body.projectSqft === 'number' && Number.isFinite(body.projectSqft)
+      ? body.projectSqft
+      : lead.visits[0]?.projectSqft ?? null
+    const quotationTypeStr = typeof body.quotationType === 'string' && body.quotationType.trim()
+      ? body.quotationType.trim()
+      : (isShort ? 'PREMIUM' : 'STANDARD')
 
     const saved = await prisma.quotationDraft.create({
       data: {
         leadId: lead.id,
-        draftKey: baseDraftKey,
+        draftKey: finalKey,
         createdById: authResult.actorUserId,
         updatedById: authResult.actorUserId,
         quotationType: quotationTypeStr,
@@ -344,7 +323,13 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json({
       success: true,
-      data: { id: saved.id, draftKey: baseDraftKey, versionTitle },
+      data: {
+        id: saved.id,
+        draftKey: finalKey,
+        versionTitle,
+        projectSqft: saved.projectSqft,
+        quotationType: saved.quotationType,
+      },
       message: `Version "${versionTitle}" saved successfully`,
     })
   } catch (error) {
@@ -410,7 +395,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
         },
         quotationDrafts: {
           where: { draftKey },
-          select: { id: true, content: true },
+          select: { id: true, content: true, quotationType: true, projectSqft: true },
         },
       },
     })
@@ -456,10 +441,14 @@ export async function PUT(request: NextRequest, context: RouteContext) {
         grandTotal = totals.grandTotal
       } catch { /* ignore */ }
     }
-    const projectSqftValue = typeof body.projectSqft === 'number' ? body.projectSqft : lead.visits[0]?.projectSqft ?? null
-    const quotationTypeStr = typeof body.quotationType === 'string' ? body.quotationType : 'STANDARD'
+    const projectSqftValue = typeof body.projectSqft === 'number' && Number.isFinite(body.projectSqft)
+      ? body.projectSqft
+      : (body.projectSqft === null ? null : existingDraft.projectSqft ?? lead.visits[0]?.projectSqft ?? null)
+    const quotationTypeStr = typeof body.quotationType === 'string' && body.quotationType.trim()
+      ? body.quotationType.trim()
+      : existingDraft.quotationType
 
-    await prisma.quotationDraft.update({
+    const updated = await prisma.quotationDraft.update({
       where: { id: existingDraft.id },
       data: {
         updatedById: authResult.actorUserId,
@@ -468,15 +457,127 @@ export async function PUT(request: NextRequest, context: RouteContext) {
         content: contentToSave,
         grandTotal,
       },
+      select: { id: true, draftKey: true, updatedAt: true, quotationType: true, projectSqft: true },
     })
 
-    return NextResponse.json({ success: true, message: `Version "${versionTitle ?? draftKey}" updated` })
+    return NextResponse.json({
+      success: true,
+      data: {
+        id: updated.id,
+        draftKey: updated.draftKey,
+        versionTitle: versionTitle ?? draftKey,
+        quotationType: updated.quotationType,
+        projectSqft: updated.projectSqft,
+        updatedAt: updated.updatedAt.toISOString(),
+      },
+      message: `Version "${versionTitle ?? draftKey}" updated`,
+    })
   } catch (error) {
     console.error('[quotation-versions][PUT] Error:', error)
     return NextResponse.json({ success: false, error: 'Failed to update quotation version' }, { status: 500 })
   }
 }
 
+export async function DELETE(request: NextRequest, context: RouteContext) {
+  try {
+    const authResult = await requireDatabaseRoles([])
+    if (!authResult.ok) return authResult.response
+
+    const leadId = await resolveLeadId(context)
+    if (!leadId) {
+      return NextResponse.json({ success: false, error: 'Invalid lead id' }, { status: 400 })
+    }
+
+    const actorDepartments = authResult.actor.userDepartments ?? []
+    if (!canAccessQuotationDraft(actorDepartments)) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+    }
+
+    const draftKey = request.nextUrl.searchParams.get('draftKey')?.trim() ?? ''
+    if (!draftKey || !draftKey.includes('version:')) {
+      return NextResponse.json({ success: false, error: 'Only named versions can be deleted here' }, { status: 400 })
+    }
+
+    const leadWhere = buildQuotationLeadWhere({
+      leadId,
+      actorUserId: authResult.actorUserId,
+      actorDepartments,
+      actorRoles: authResult.actorRoles,
+    })
+    if (!leadWhere) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+    }
+
+    const lead = await prisma.lead.findFirst({
+      where: leadWhere,
+      select: {
+        id: true,
+        stage: true,
+        subStatus: true,
+        assignments: {
+          where: { department: LeadAssignmentDepartment.QUOTATION },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { userId: true },
+        },
+        quotationDrafts: {
+          where: { draftKey },
+          select: {
+            id: true,
+            _count: {
+              select: {
+                agreementValueLogs: true,
+                materialRequisitions: true,
+                siteItemCompletionRequests: true,
+              },
+            },
+          },
+        },
+      },
+    })
+
+    if (!lead) {
+      return NextResponse.json({ success: false, error: 'Lead not found' }, { status: 404 })
+    }
+
+    const assignedQuotationUserId = lead.assignments[0]?.userId ?? null
+    const canEdit = canEditQuotationDraft({
+      actorDepartments,
+      actorUserId: authResult.actorUserId,
+      leadSubStatus: lead.subStatus,
+      assignedQuotationUserId,
+      leadStage: lead.stage,
+    })
+
+    if (!canEdit) {
+      return NextResponse.json({ success: false, error: 'Not authorized' }, { status: 403 })
+    }
+
+    const target = lead.quotationDrafts[0]
+    if (!target) {
+      return NextResponse.json({ success: false, error: 'Version not found' }, { status: 404 })
+    }
+
+    if (
+      target._count.agreementValueLogs > 0 ||
+      target._count.materialRequisitions > 0 ||
+      target._count.siteItemCompletionRequests > 0
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'This version is linked to project records and cannot be deleted' },
+        { status: 409 },
+      )
+    }
+
+    await prisma.quotationDraft.delete({ where: { id: target.id } })
+
+    return NextResponse.json({ success: true, message: 'Quotation version deleted' })
+  } catch (error) {
+    console.error('[quotation-versions][DELETE] Error:', error)
+    return NextResponse.json({ success: false, error: 'Failed to delete quotation version' }, { status: 500 })
+  }
+}
+
 export async function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers: { Allow: 'GET, POST, PUT, OPTIONS' } })
+  return new NextResponse(null, { status: 204, headers: { Allow: 'GET, POST, PUT, DELETE, OPTIONS' } })
 }

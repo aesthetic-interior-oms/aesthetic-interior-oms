@@ -36,11 +36,13 @@ export function ShortQuotationLivePreview({
   context,
   contextId,
   packageTier,
+  draftKey,
   autoDownload = false,
 }: {
   context: ShortPreviewContext
   contextId: string
   packageTier?: string
+  draftKey?: string
   autoDownload?: boolean
 }) {
   const [payload, setPayload] = useState<ShortPreviewPayload | null>(null)
@@ -49,7 +51,7 @@ export function ShortQuotationLivePreview({
   const downloadedRef = useRef(false)
 
   const loadPayload = useCallback(async () => {
-    const cached = readShortPreview(context, contextId, packageTier)
+    const cached = readShortPreview(context, contextId, packageTier, draftKey)
     if (cached) {
       setPayload(cached)
       setLoading(false)
@@ -59,7 +61,10 @@ export function ShortQuotationLivePreview({
     if (context === 'lead') {
       try {
         const pkgParam = packageTier ? `&packageTier=${encodeURIComponent(packageTier)}` : ''
-        const response = await fetch(`/api/lead/${contextId}/quotation-draft?documentType=short${pkgParam}`, { cache: 'no-store' })
+        const url = draftKey
+          ? `/api/lead/${contextId}/quotation-versions?draftKey=${encodeURIComponent(draftKey)}`
+          : `/api/lead/${contextId}/quotation-draft?documentType=short${pkgParam}`
+        const response = await fetch(url, { cache: 'no-store' })
         const result = await response.json()
         if (response.ok && result?.success && result?.data) {
           const source = result.data.draft ?? result.data.defaultDraft ?? result.data.defaultShortDraft
@@ -70,6 +75,7 @@ export function ShortQuotationLivePreview({
               context,
               contextId,
               packageTier: content.packageTier,
+              draftKey,
               content,
             })
           }
@@ -82,12 +88,12 @@ export function ShortQuotationLivePreview({
     } else {
       setLoading(false)
     }
-  }, [context, contextId, packageTier])
+  }, [context, contextId, packageTier, draftKey])
 
   useEffect(() => {
     void loadPayload()
-    return subscribeShortPreview(context, contextId, () => void loadPayload(), packageTier)
-  }, [context, contextId, loadPayload, packageTier])
+    return subscribeShortPreview(context, contextId, () => void loadPayload(), packageTier, draftKey)
+  }, [context, contextId, loadPayload, packageTier, draftKey])
 
   const handleDownloadPdf = useCallback(async (currentPayload: ShortPreviewPayload) => {
     setGeneratingPdf(true)

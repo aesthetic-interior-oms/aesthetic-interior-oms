@@ -62,7 +62,10 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const { leadId } = await params
     const access = await authorizedLead(leadId)
     if ('response' in access) return access.response
-    const draft = access.lead.quotationDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content))
+    const nonVersionDrafts = access.lead.quotationDrafts.filter((item) => !item.draftKey.includes('version:'))
+    const draft = nonVersionDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content))
+      ?? nonVersionDrafts.find((item) => isDetailQuotationContent(item.content))
+      ?? access.lead.quotationDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content))
       ?? access.lead.quotationDrafts.find((item) => isDetailQuotationContent(item.content))
       ?? null
     const quotation = draft ? normalizeQuotationContent(draft.content as QuotationDraftContent) : null

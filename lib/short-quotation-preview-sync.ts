@@ -7,17 +7,24 @@ export type ShortPreviewPayload = {
   context: ShortPreviewContext
   contextId: string
   packageTier?: string
+  draftKey?: string
   content: ShortQuotationContent
 }
 
-function storageKey(context: ShortPreviewContext, contextId: string, packageTier?: string) {
+function storageKey(context: ShortPreviewContext, contextId: string, packageTier?: string, draftKey?: string) {
+  if (draftKey) {
+    return `short-quotation-preview:${context}:${contextId}:version:${draftKey}`
+  }
   const tier = packageTier ? packageTier.toLowerCase() : ''
   return tier
     ? `short-quotation-preview:${context}:${contextId}:${tier}`
     : `short-quotation-preview:${context}:${contextId}`
 }
 
-function channelName(context: ShortPreviewContext, contextId: string, packageTier?: string) {
+function channelName(context: ShortPreviewContext, contextId: string, packageTier?: string, draftKey?: string) {
+  if (draftKey) {
+    return `short-quotation-preview:${context}:${contextId}:version:${draftKey}`
+  }
   const tier = packageTier ? packageTier.toLowerCase() : ''
   return tier
     ? `short-quotation-preview:${context}:${contextId}:${tier}`
@@ -28,26 +35,35 @@ export function publishShortPreview(payload: ShortPreviewPayload) {
   if (typeof window === 'undefined') return
 
   const tier = payload.packageTier || payload.content?.packageTier || 'PREMIUM'
-  const key = storageKey(payload.context, payload.contextId, tier)
+  const key = storageKey(payload.context, payload.contextId, tier, payload.draftKey)
   window.localStorage.setItem(key, JSON.stringify(payload))
-  window.localStorage.setItem(storageKey(payload.context, payload.contextId), JSON.stringify(payload))
+  if (!payload.draftKey) {
+    window.localStorage.setItem(storageKey(payload.context, payload.contextId), JSON.stringify(payload))
+  }
 
-  const channel = new BroadcastChannel(channelName(payload.context, payload.contextId, tier))
+  const channel = new BroadcastChannel(channelName(payload.context, payload.contextId, tier, payload.draftKey))
   channel.postMessage({ type: 'update', updatedAt: payload.updatedAt })
   channel.close()
 
-  const baseChannel = new BroadcastChannel(channelName(payload.context, payload.contextId))
-  baseChannel.postMessage({ type: 'update', updatedAt: payload.updatedAt })
-  baseChannel.close()
+  if (!payload.draftKey) {
+    const baseChannel = new BroadcastChannel(channelName(payload.context, payload.contextId))
+    baseChannel.postMessage({ type: 'update', updatedAt: payload.updatedAt })
+    baseChannel.close()
+  }
 }
 
 export function readShortPreview(
   context: ShortPreviewContext,
   contextId: string,
   packageTier?: string,
+  draftKey?: string,
 ): ShortPreviewPayload | null {
   if (typeof window === 'undefined') return null
   try {
+    if (draftKey) {
+      const rawVersion = window.localStorage.getItem(storageKey(context, contextId, packageTier, draftKey))
+      return rawVersion ? (JSON.parse(rawVersion) as ShortPreviewPayload) : null
+    }
     const rawTier = packageTier ? window.localStorage.getItem(storageKey(context, contextId, packageTier)) : null
     const raw = rawTier || window.localStorage.getItem(storageKey(context, contextId))
     if (!raw) return null
@@ -62,12 +78,17 @@ export function subscribeShortPreview(
   contextId: string,
   onUpdate: () => void,
   packageTier?: string,
+  draftKey?: string,
 ) {
   if (typeof window === 'undefined') return () => undefined
 
-  const channel = new BroadcastChannel(channelName(context, contextId, packageTier))
+  const channel = new BroadcastChannel(channelName(context, contextId, packageTier, draftKey))
   const handleMessage = () => onUpdate()
   const handleStorage = (event: StorageEvent) => {
+    if (draftKey) {
+      if (event.key === storageKey(context, contextId, packageTier, draftKey)) onUpdate()
+      return
+    }
     if (
       (packageTier && event.key === storageKey(context, contextId, packageTier)) ||
       event.key === storageKey(context, contextId)
@@ -90,13 +111,16 @@ export function buildShortPreviewUrl(input: {
   context: ShortPreviewContext
   contextId: string
   packageTier?: string
+  draftKey?: string
   download?: boolean
 }) {
   const params = new URLSearchParams({
     context: input.context,
     id: input.contextId,
   })
-  if (input.packageTier) {
+  if (input.draftKey) {
+    params.set('draftKey', input.draftKey)
+  } else if (input.packageTier) {
     params.set('packageTier', input.packageTier)
   }
   if (input.download) {

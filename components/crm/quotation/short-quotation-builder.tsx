@@ -239,6 +239,8 @@ export function ShortQuotationBuilder({
 
   // "Save version" (saving updates to an already-loaded named version)
   const [savingVersion, setSavingVersion] = useState(false)
+  const [deletingVersionKey, setDeletingVersionKey] = useState<string | null>(null)
+  const skipNextAutoLoadRef = useRef(false)
 
 
   const { clipboard } = useQuotationClipboard()
@@ -554,6 +556,10 @@ export function ShortQuotationBuilder({
   }, [isPlayground, leadId, leadName, leadLocation, selectedPackageTier])
 
   useEffect(() => {
+    if (skipNextAutoLoadRef.current) {
+      skipNextAutoLoadRef.current = false
+      return
+    }
     void loadDraft()
   }, [loadDraft])
 
@@ -640,11 +646,12 @@ export function ShortQuotationBuilder({
         context: previewContext,
         contextId: previewContextId,
         packageTier: selectedPackageTier,
+        draftKey: activeVersionKey ?? undefined,
         content,
       })
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [content, previewContext, previewContextId, selectedPackageTier])
+  }, [content, previewContext, previewContextId, selectedPackageTier, activeVersionKey])
 
   // Autocomplete state for client name
   const [nameQuery, setNameQuery] = useState('')
@@ -711,10 +718,15 @@ export function ShortQuotationBuilder({
 
       const packagesToSave = syncAllPackages ? SHORT_QUOTATION_PACKAGES : [selectedPackageTier]
       for (const packageTier of packagesToSave) {
-        const contentForPackage = copyShortQuotationToPackage(normalized, packageTier)
+        const contentForPackage = {
+          ...copyShortQuotationToPackage(normalized, packageTier),
+          versionTitle: undefined,
+        }
         await persistShortQuotationContent(contentForPackage)
       }
-      setContent(normalized)
+      if (!activeVersionKey) {
+        setContent({ ...normalized, versionTitle: undefined })
+      }
       const tierTitle = selectedPackageTier.charAt(0) + selectedPackageTier.slice(1).toLowerCase()
       toast.success(syncAllPackages ? 'Same quotation saved for Platinum, Premium, and Luxury' : `${tierTitle} short quotation saved`)
       onDraftSaved?.()
@@ -724,7 +736,7 @@ export function ShortQuotationBuilder({
       setSaving(false)
       setSavingAllPackages(false)
     }
-  }, [canEdit, content, isPlayground, persistShortQuotationContent, onDraftSaved, selectedPackageTier])
+  }, [canEdit, content, isPlayground, persistShortQuotationContent, onDraftSaved, selectedPackageTier, activeVersionKey])
 
   // ─── Version: Load versions list ─────────────────────────────────────────────
   const loadVersionsList = useCallback(async () => {
@@ -761,7 +773,16 @@ export function ShortQuotationBuilder({
       }
       const draftContent = payload.data.draft.content
       if (draftContent && isShortQuotationContent(draftContent)) {
-        setContent(copyShortQuotationToPackage(draftContent, selectedPackageTier))
+        const targetTier = SHORT_QUOTATION_PACKAGES.includes(draftContent.packageTier)
+          ? draftContent.packageTier
+          : selectedPackageTier
+        const normalizedLoaded = copyShortQuotationToPackage(draftContent, targetTier)
+        normalizedLoaded.versionTitle = version.versionTitle
+        if (targetTier !== selectedPackageTier) {
+          skipNextAutoLoadRef.current = true
+          setSelectedPackageTier(targetTier)
+        }
+        setContent(normalizedLoaded)
         setActiveVersionKey(version.draftKey)
         toast.success(`Loaded version: "${version.versionTitle}"`)
       } else {
@@ -781,7 +802,8 @@ export function ShortQuotationBuilder({
   const [creatingBlankVersion, setCreatingBlankVersion] = useState(false)
 
   const handleCreateBlankVersion = async () => {
-    if (!newVersionName.trim() || !canEdit) return
+    const trimmedName = newVersionName.trim()
+    if (!trimmedName || !canEdit) return
     setCreatingBlankVersion(true)
     try {
       const blankContent = buildDefaultShortQuotationContent({
@@ -789,12 +811,12 @@ export function ShortQuotationBuilder({
         clientAddress: leadLocation,
         packageTier: newVersionPackage,
       })
-      blankContent.versionTitle = newVersionName.trim()
+      blankContent.versionTitle = trimmedName
       const res = await fetch(`/api/lead/${leadId}/quotation-versions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          versionTitle: newVersionName.trim(),
+          versionTitle: trimmedName,
           documentType: 'short',
           quotationType: newVersionPackage,
           content: blankContent,
@@ -809,13 +831,16 @@ export function ShortQuotationBuilder({
         }
         return
       }
+      if (newVersionPackage !== selectedPackageTier) {
+        skipNextAutoLoadRef.current = true
+        setSelectedPackageTier(newVersionPackage)
+      }
       setActiveVersionKey(payload.data.draftKey)
-      setSelectedPackageTier(newVersionPackage)
       setContent(blankContent)
       setNewVersionDialogOpen(false)
       setNewVersionName('')
       setVersionsDialogOpen(false)
-      toast.success(`Created new version "${newVersionName.trim()}" from blank template`)
+      toast.success(`Created new version "${trimmedName}" from blank template`)
       onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to create version')
@@ -826,15 +851,19 @@ export function ShortQuotationBuilder({
 
   // ─── Version: Save As (create a new named version) ───────────────────────────
   const handleSaveAs = async () => {
-    if (!content || !canEdit || !saveAsName.trim()) return
+    const trimmedName = saveAsName.trim()
+    if (!content || !canEdit || !trimmedName) return
     setSavingAs(true)
     try {
-      const normalized = copyShortQuotationToPackage(content, selectedPackageTier)
+      const normalized = {
+        ...copyShortQuotationToPackage(content, selectedPackageTier),
+        versionTitle: trimmedName,
+      }
       const res = await fetch(`/api/lead/${leadId}/quotation-versions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          versionTitle: saveAsName.trim(),
+          versionTitle: trimmedName,
           documentType: 'short',
           quotationType: selectedPackageTier,
           content: normalized,
@@ -849,10 +878,11 @@ export function ShortQuotationBuilder({
         }
         return
       }
+      setContent(normalized)
       setActiveVersionKey(payload.data.draftKey)
       setSaveAsDialogOpen(false)
       setSaveAsName('')
-      toast.success(`Version "${saveAsName.trim()}" saved`)
+      toast.success(`Version "${trimmedName}" saved`)
       onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save version')
@@ -882,12 +912,41 @@ export function ShortQuotationBuilder({
         throw new Error(payload?.error ?? 'Failed to update version')
       }
       toast.success('Version saved')
+      onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save version')
     } finally {
       setSavingVersion(false)
     }
-  }, [content, canEdit, activeVersionKey, leadId, selectedPackageTier])
+  }, [content, canEdit, activeVersionKey, leadId, selectedPackageTier, onDraftSaved])
+
+  // ─── Version: Delete a named version ─────────────────────────────────────────
+  const handleDeleteVersion = async (version: { draftKey: string; versionTitle: string }) => {
+    if (!canEdit || isPlayground) return
+    if (!window.confirm(`Delete quotation version "${version.versionTitle}"? This cannot be undone.`)) return
+    setDeletingVersionKey(version.draftKey)
+    try {
+      const res = await fetch(
+        `/api/lead/${leadId}/quotation-versions?draftKey=${encodeURIComponent(version.draftKey)}`,
+        { method: 'DELETE' },
+      )
+      const payload = await res.json()
+      if (!res.ok || !payload?.success) {
+        throw new Error(payload?.error ?? 'Failed to delete version')
+      }
+      setVersionsList((prev) => prev.filter((v) => v.draftKey !== version.draftKey))
+      if (activeVersionKey === version.draftKey) {
+        setActiveVersionKey(null)
+        void loadDraft(selectedPackageTier)
+      }
+      toast.success(`Deleted version "${version.versionTitle}"`)
+      onDraftSaved?.()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to delete version')
+    } finally {
+      setDeletingVersionKey(null)
+    }
+  }
 
   // ─── Version: Re-enable a disabled line in a named version ───────────────────
   const enableLine = (roomId: string, lineId: string) => {
@@ -898,13 +957,17 @@ export function ShortQuotationBuilder({
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
-        if (!saving && !savingAllPackages) void saveDraft()
+        if (activeVersionKey) {
+          if (!savingVersion) void handleSaveVersion()
+        } else if (!saving && !savingAllPackages) {
+          void saveDraft()
+        }
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [saving, savingAllPackages, saveDraft])
+  }, [activeVersionKey, saving, savingAllPackages, savingVersion, saveDraft, handleSaveVersion])
 
   const startWork = async () => {
     setStartingWork(true)
@@ -916,6 +979,7 @@ export function ShortQuotationBuilder({
       }
       toast.success('Quotation work started')
       await loadDraft()
+      onDraftSaved?.()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to start quotation work')
     } finally {
@@ -1138,9 +1202,13 @@ export function ShortQuotationBuilder({
   }
 
   const setPackageTier = (packageTier: ShortQuotationPackage) => {
-    if (packageTier === selectedPackageTier) return
-    setSelectedPackageTier(packageTier)
-    void loadDraft(packageTier)
+    if (packageTier === selectedPackageTier && !activeVersionKey) return
+    setActiveVersionKey(null)
+    if (packageTier === selectedPackageTier) {
+      void loadDraft(packageTier)
+    } else {
+      setSelectedPackageTier(packageTier)
+    }
   }
 
   const canStartWork =
@@ -1184,7 +1252,24 @@ export function ShortQuotationBuilder({
       if (isPlayground) {
         savePlaygroundShortDraft(contentForDownload)
       } else if (canEdit) {
-        await persistShortQuotationContent(contentForDownload)
+        if (activeVersionKey) {
+          const res = await fetch(`/api/lead/${leadId}/quotation-versions`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              draftKey: activeVersionKey,
+              documentType: 'short',
+              quotationType: contentForDownload.packageTier,
+              content: contentForDownload,
+            }),
+          })
+          const payload = await res.json()
+          if (!res.ok || !payload?.success) {
+            throw new Error(payload?.error ?? 'Failed to update version')
+          }
+        } else {
+          await persistShortQuotationContent(contentForDownload)
+        }
       }
 
       setContent(contentForDownload)
@@ -1193,6 +1278,7 @@ export function ShortQuotationBuilder({
         context: previewContext,
         contextId: previewContextId,
         packageTier: selectedPackageTier,
+        draftKey: activeVersionKey ?? undefined,
         content: contentForDownload,
       })
 
@@ -1225,6 +1311,7 @@ export function ShortQuotationBuilder({
         context: previewContext,
         contextId: previewContextId,
         packageTier: selectedPackageTier,
+        draftKey: activeVersionKey ?? undefined,
         content,
       })
     }
@@ -1233,6 +1320,7 @@ export function ShortQuotationBuilder({
         context: previewContext,
         contextId: previewContextId,
         packageTier: selectedPackageTier,
+        draftKey: activeVersionKey ?? undefined,
       }),
       '_blank',
       'noopener,noreferrer',
@@ -1295,7 +1383,7 @@ export function ShortQuotationBuilder({
               </span>
               <div className="flex flex-wrap items-center gap-2.5">
                 {SHORT_QUOTATION_PACKAGES.map((pkg) => {
-                  const isActive = pkg === selectedPackageTier
+                  const isActive = !activeVersionKey && pkg === selectedPackageTier
                   return (
                     <button
                       key={pkg}
@@ -1748,10 +1836,17 @@ export function ShortQuotationBuilder({
             <Plus className="mr-1.5 h-4 w-4" />
             Add Room
           </Button>
-          <Button type="button" size="sm" disabled={!canEdit || saving || savingAllPackages} onClick={() => void saveDraft()}>
-            <Save className="mr-1.5 h-4 w-4" />
-            {saving ? 'Saving...' : `Save ${selectedPackageTier.charAt(0) + selectedPackageTier.slice(1).toLowerCase()}`}
-          </Button>
+          {activeVersionKey ? (
+            <Button type="button" size="sm" disabled={!canEdit || savingVersion} onClick={() => void handleSaveVersion()}>
+              <Save className="mr-1.5 h-4 w-4" />
+              {savingVersion ? 'Saving Version...' : 'Save Version'}
+            </Button>
+          ) : (
+            <Button type="button" size="sm" disabled={!canEdit || saving || savingAllPackages} onClick={() => void saveDraft()}>
+              <Save className="mr-1.5 h-4 w-4" />
+              {saving ? 'Saving...' : `Save ${selectedPackageTier.charAt(0) + selectedPackageTier.slice(1).toLowerCase()}`}
+            </Button>
+          )}
           <Button type="button" size="sm" variant="outline" onClick={openLivePreviewTab}>
             <ExternalLink className="mr-1.5 h-4 w-4" />
             Live Preview
@@ -1993,7 +2088,7 @@ export function ShortQuotationBuilder({
                             ৳ {ver.grandTotal.toLocaleString('en-IN')}
                           </div>
                         </div>
-                        <div>
+                        <div className="flex items-center gap-1.5">
                           {isCurrent ? (
                             <Button size="sm" variant="secondary" disabled className="h-8 text-xs font-semibold cursor-default opacity-80">
                               Loaded
@@ -2008,6 +2103,23 @@ export function ShortQuotationBuilder({
                               Open Version
                             </Button>
                           )}
+                          {canEdit ? (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                              disabled={deletingVersionKey === ver.draftKey}
+                              onClick={() => void handleDeleteVersion(ver)}
+                              title={`Delete "${ver.versionTitle}"`}
+                            >
+                              {deletingVersionKey === ver.draftKey ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          ) : null}
                         </div>
                       </div>
                     </div>

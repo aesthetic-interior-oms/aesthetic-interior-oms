@@ -79,6 +79,31 @@ function getDraftSlotIndex(draftKey?: string | null): number {
   return 1
 }
 
+function filterVisibleAgreementDrafts<T extends { draftKey?: string | null; [key: string]: any }>(
+  rawDrafts: T[],
+): T[] {
+  const core = rawDrafts.filter((d) => {
+    const k = d.draftKey || ''
+    return (
+      !k.includes(':owner:') &&
+      !k.startsWith('short:') &&
+      !k.includes('version:') &&
+      (k === 'detail' || k.startsWith('detail:slot:') || k.startsWith('pc:slot:'))
+    )
+  })
+  const pool = core.length > 0 ? core : rawDrafts.filter((d) => !(d.draftKey || '').includes(':owner:'))
+
+  let seenBaseline = false
+  return pool.filter((d) => {
+    const k = d.draftKey || ''
+    const isBaseline = k === 'detail' || k === 'detail:slot:1' || k === 'pc:slot:1'
+    if (!isBaseline) return true
+    if (seenBaseline) return false
+    seenBaseline = true
+    return true
+  })
+}
+
 export default function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
@@ -1251,7 +1276,8 @@ export default function ProjectDetailPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               {(() => {
-                const drafts = report?.quotationDrafts || report?.project?.quotationDrafts || []
+                const rawDrafts: any[] = report?.quotationDrafts || report?.project?.quotationDrafts || []
+                const drafts = filterVisibleAgreementDrafts(rawDrafts)
                 if (drafts.length === 0) {
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-muted/20 p-3">
@@ -1302,8 +1328,8 @@ export default function ProjectDetailPage() {
                         ? (latestSyncedLog.quotationDraftId === draft.id || latestSyncedLog.versionTitle === vTitle)
                         : (draft.grandTotal === (agreementValue ?? 0))
 
-                      const previewUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, download: false })
-                      const downloadUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, download: true })
+                      const previewUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, draftKey: draft.draftKey, download: false })
+                      const downloadUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, draftKey: draft.draftKey, download: true })
 
                       return (
                         <div
@@ -1795,14 +1821,17 @@ export default function ProjectDetailPage() {
           </div>
 
           {/* PC Quotation Versions Sync Section */}
-          {report?.quotationDrafts && report.quotationDrafts.length > 0 ? (
+          {(() => {
+            const visibleAccountDrafts = filterVisibleAgreementDrafts(report?.quotationDrafts ?? [])
+            if (visibleAccountDrafts.length === 0) return null
+            return (
             <div className="my-3 p-3 bg-muted/20 rounded-lg border border-border">
               <div className="text-xs font-bold flex items-center justify-between mb-2">
                 <span>PC Quotation Versions & Scope Changes</span>
                 <span className="text-[11px] font-normal text-muted-foreground">Sync revisions & download PDFs</span>
               </div>
               <div className="space-y-2">
-                {report.quotationDrafts.map((draft: any) => {
+                {visibleAccountDrafts.map((draft: any) => {
                   const slotIndex = getDraftSlotIndex(draft.draftKey)
                   const contentObj = (draft.content as Record<string, unknown>) ?? {}
                   const vTitle = typeof contentObj.versionTitle === 'string' && contentObj.versionTitle ? contentObj.versionTitle : `Version ${slotIndex}`
@@ -1813,8 +1842,8 @@ export default function ProjectDetailPage() {
                     ? (latestSyncedLog.quotationDraftId === draft.id || latestSyncedLog.versionTitle === vTitle)
                     : (draft.grandTotal === currentAgr)
 
-                  const previewUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, download: false })
-                  const downloadUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, download: true })
+                  const previewUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, draftKey: draft.draftKey, download: false })
+                  const downloadUrl = buildDetailPreviewUrl({ context: 'lead', contextId: String(id), slotIndex, draftKey: draft.draftKey, download: true })
 
                   return (
                     <div key={draft.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-background rounded border text-xs">
@@ -1871,7 +1900,8 @@ export default function ProjectDetailPage() {
                 })}
               </div>
             </div>
-          ) : null}
+            )
+          })()}
 
           <div className="flex justify-end gap-2 my-1">
             <Button

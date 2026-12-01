@@ -280,9 +280,18 @@ export async function getLeadRequisitionData(
       where: { id: leadId },
       include: {
         quotationDrafts: {
-          where: { draftKey: { startsWith: 'detail' } },
+          where: {
+            AND: [
+              {
+                OR: [
+                  { draftKey: { startsWith: 'detail' } },
+                  { draftKey: { startsWith: 'pc:slot:' } },
+                ],
+              },
+              { NOT: { draftKey: { contains: 'version:' } } },
+            ],
+          },
           orderBy: { updatedAt: 'desc' },
-          take: 1,
         },
         materialRequisitions: {
           orderBy: { createdAt: 'desc' },
@@ -306,7 +315,10 @@ export async function getLeadRequisitionData(
 
     if (!lead) return null
 
-    const detailQuotation = lead.quotationDrafts[0] || null
+    const detailQuotation =
+      lead.quotationDrafts.find((d) => d.status === 'FINALIZED') ??
+      lead.quotationDrafts[0] ??
+      null
 
     // Load active Agreement Quotation submission (if any) so Requisition Builder stays synced
     const activeAgreementSubmission = lead.activeAgreementSubmissionId

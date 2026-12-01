@@ -421,6 +421,7 @@ function pickVisibleDraftsForUser<
     'short:platinum',
     'short:premium',
     'short:luxury',
+    'short:mix',
   ]
   const picked = new Map<string, T>()
 
@@ -435,7 +436,9 @@ function pickVisibleDraftsForUser<
     }
   }
 
-  return Array.from(picked.values())
+  return Array.from(picked.values()).sort(
+    (first, second) => second.updatedAt.getTime() - first.updatedAt.getTime(),
+  )
 }
 
 function serializeDraft(draft: {

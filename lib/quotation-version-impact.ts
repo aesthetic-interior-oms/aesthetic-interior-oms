@@ -106,6 +106,7 @@ export function extractQuotationItems(snapshot: unknown): ExtractedQuotationItem
   if (!snapshot || typeof snapshot !== 'object') return []
   const content = snapshot as {
     sections?: Array<{
+      id?: string
       name?: string
       title?: string
       areas?: Array<{
@@ -114,7 +115,22 @@ export function extractQuotationItems(snapshot: unknown): ExtractedQuotationItem
         lineItems?: QuotationSnapshotLineItem[]
       }>
     }>
+    areas?: Array<{
+      id?: string
+      floorId?: string
+      name?: string
+      title?: string
+    }>
+    lineItems?: Array<
+      QuotationSnapshotLineItem & {
+        sectionId?: string
+        areaId?: string
+        materials?: string
+        rate?: number
+      }
+    >
     floors?: Array<{
+      id?: string
       name?: string
       title?: string
       areas?: Array<{
@@ -127,22 +143,45 @@ export function extractQuotationItems(snapshot: unknown): ExtractedQuotationItem
         lineItems?: QuotationSnapshotLineItem[]
       }>
     }>
+    rooms?: Array<{
+      id?: string
+      floorId?: string
+      name?: string
+      lines?: Array<{
+        id?: string
+        name?: string
+        quantitySqft?: number | null
+        unitPrice?: number | null
+        total?: number
+        isLumpSum?: boolean
+        included?: boolean
+        materials?: string
+      }>
+    }>
   }
 
   const items: ExtractedQuotationItem[] = []
+  const seenIds = new Set<string>()
 
   const pushItem = (
-    item: QuotationSnapshotLineItem,
+    item: QuotationSnapshotLineItem & { materials?: string; rate?: number },
     sectionName: string,
     areaName: string,
   ) => {
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : null
+    if (id && seenIds.has(id)) return
+    if (id) seenIds.add(id)
+
     const qty = Number(item.quantity ?? 0)
-    const price = Number(item.unitPrice ?? 0)
+    const price = Number(item.unitPrice ?? item.rate ?? 0)
     const total = Number(item.total ?? item.amount ?? qty * price)
+    const rawName = (item.name ?? item.description ?? 'Unnamed item').trim() || 'Unnamed item'
+    const rawSpec = String(item.materials ?? item.specification ?? (item.name ? item.description ?? '' : '')).trim()
+
     items.push({
-      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : null,
-      name: (item.name ?? 'Unnamed item').trim() || 'Unnamed item',
-      description: String(item.description ?? item.specification ?? '').trim(),
+      id,
+      name: rawName,
+      description: rawSpec,
       quantity: Number.isFinite(qty) ? qty : 0,
       unitPrice: Number.isFinite(price) ? price : 0,
       total: Number.isFinite(total) ? total : 0,
@@ -152,6 +191,24 @@ export function extractQuotationItems(snapshot: unknown): ExtractedQuotationItem
     })
   }
 
+  // 1. Current Detail Quotation format: top-level sections[] + areas[] + lineItems[]
+  if (Array.isArray(content.lineItems) && content.lineItems.length > 0) {
+    const sectionMap = new Map<string, string>()
+    for (const sec of content.sections ?? []) {
+      if (sec.id) sectionMap.set(sec.id, sec.name ?? sec.title ?? 'General')
+    }
+    const areaMap = new Map<string, string>()
+    for (const area of content.areas ?? []) {
+      if (area.id) areaMap.set(area.id, area.name ?? area.title ?? 'General')
+    }
+    for (const item of content.lineItems) {
+      const sectionName = (item.sectionId && sectionMap.get(item.sectionId)) || 'General'
+      const areaName = (item.areaId && areaMap.get(item.areaId)) || 'General'
+      pushItem(item, sectionName, areaName)
+    }
+  }
+
+  // 2. Legacy nested detail format: sections[].areas[].lineItems[]
   for (const section of content.sections ?? []) {
     const sectionName = section.name ?? section.title ?? 'General'
     for (const area of section.areas ?? []) {
@@ -162,6 +219,7 @@ export function extractQuotationItems(snapshot: unknown): ExtractedQuotationItem
     }
   }
 
+  // 3. Legacy floor-nested format: floors[].areas[].lineItems[] / groups[].lines[]
   for (const floor of content.floors ?? []) {
     const sectionName = floor.name ?? floor.title ?? 'General'
     for (const area of floor.areas ?? []) {
@@ -173,6 +231,37 @@ export function extractQuotationItems(snapshot: unknown): ExtractedQuotationItem
         for (const item of group.lines ?? []) {
           pushItem(item, sectionName, areaName)
         }
+      }
+    }
+  }
+
+  // 4. Short Quotation format: floors[] + rooms[].lines[]
+  if (Array.isArray(content.rooms) && content.rooms.length > 0) {
+    const floorMap = new Map<string, string>()
+    for (const floor of content.floors ?? []) {
+      if (floor.id) floorMap.set(floor.id, floor.name ?? floor.title ?? 'General')
+    }
+    for (const room of content.rooms) {
+      const sectionName = (room.floorId && floorMap.get(room.floorId)) || 'General'
+      const areaName = room.name ?? 'General'
+      for (const line of room.lines ?? []) {
+        const isLumpSum = Boolean(line.isLumpSum)
+        const qty = isLumpSum ? 1 : Number(line.quantitySqft ?? 0)
+        const total = Number(line.total ?? 0)
+        const unitPrice = isLumpSum ? total : Number(line.unitPrice ?? 0)
+        pushItem(
+          {
+            id: line.id,
+            name: line.name,
+            specification: line.materials,
+            quantity: Number.isFinite(qty) ? qty : 0,
+            unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+            total: Number.isFinite(total) ? total : 0,
+            included: line.included,
+          },
+          sectionName,
+          areaName,
+        )
       }
     }
   }
@@ -416,7 +505,9 @@ export async function analyzeAgreementImpact(input: {
     }),
   ])
 
-  const disabledItems = extractQuotationItems(newSnapshot).filter((i) => !i.included)
+  const allNewItems = extractQuotationItems(newSnapshot)
+  const knownIds = new Set(allNewItems.map((i) => i.id).filter((id): id is string => Boolean(id)))
+  const disabledItems = allNewItems.filter((i) => !i.included)
   const disabledIds = new Set(disabledItems.map((d) => d.id).filter((id): id is string => Boolean(id)))
   const disabledNames = new Set(disabledItems.map((d) => normalizeName(d.name)))
 
@@ -453,10 +544,12 @@ export async function analyzeAgreementImpact(input: {
       const purchasedQty = Number(item.purchasedQuantity ?? 0)
       const receivedQty = Number(item.receivedQuantity ?? 0)
       const nameKey = normalizeName(item.materialName)
+      const hasKnownIdMatch = Boolean(item.quotationLineItemId && knownIds.has(item.quotationLineItemId))
 
-      const isDisabled =
-        (item.quotationLineItemId && disabledIds.has(item.quotationLineItemId)) ||
-        disabledNames.has(nameKey)
+      const isDisabled = hasKnownIdMatch
+        ? disabledIds.has(item.quotationLineItemId as string)
+        : (item.quotationLineItemId ? disabledIds.has(item.quotationLineItemId) : false) ||
+          disabledNames.has(nameKey)
 
       if (isDisabled) {
         affectedItems.push({
@@ -606,13 +699,12 @@ export async function syncRequisitionDisabledStatus(input: {
   const now = new Date()
   for (const item of reqItems) {
     const nameKey = normalizeName(item.materialName)
-    const isNowDisabled =
-      (item.quotationLineItemId && disabledIds.has(item.quotationLineItemId)) ||
-      disabledNames.has(nameKey)
+    const idIsDisabled = Boolean(item.quotationLineItemId && disabledIds.has(item.quotationLineItemId))
+    const idIsEnabled = Boolean(item.quotationLineItemId && enabledIds.has(item.quotationLineItemId))
 
-    const isNowEnabled =
-      (item.quotationLineItemId && enabledIds.has(item.quotationLineItemId)) ||
-      enabledNames.has(nameKey)
+    // Prefer exact quotationLineItemId match when that ID exists in the snapshot
+    const isNowDisabled = idIsDisabled || (!idIsEnabled && disabledNames.has(nameKey))
+    const isNowEnabled = idIsEnabled || (!idIsDisabled && enabledNames.has(nameKey))
 
     if (isNowDisabled && !item.isQuotationDisabled) {
       await tx.materialRequisitionItem.update({

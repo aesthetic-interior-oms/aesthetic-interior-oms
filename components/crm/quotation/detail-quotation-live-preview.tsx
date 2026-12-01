@@ -39,6 +39,7 @@ type DetailQuotationLivePreviewProps = {
   context: DetailPreviewContext
   contextId: string
   slotIndex?: number
+  draftKey?: string
   autoDownload?: boolean
   isBlank?: boolean
   checklist?: boolean
@@ -60,6 +61,7 @@ export function DetailQuotationLivePreview({
   context,
   contextId,
   slotIndex = 1,
+  draftKey,
   autoDownload = false,
   isBlank = false,
   checklist = false,
@@ -71,7 +73,7 @@ export function DetailQuotationLivePreview({
   const downloadedRef = useRef(false)
 
   const loadPayload = useCallback(async () => {
-    const cached = readDetailPreview(context, contextId, slotIndex)
+    const cached = readDetailPreview(context, contextId, slotIndex, draftKey)
     if (cached) {
       setPayload(sanitizePreviewPayload(cached))
       setLoading(false)
@@ -80,7 +82,10 @@ export function DetailQuotationLivePreview({
 
     if (context === 'lead') {
       try {
-        const response = await fetch(`/api/lead/${contextId}/quotation-draft?documentType=detail&slot=${slotIndex}`, { cache: 'no-store' })
+        const url = draftKey
+          ? `/api/lead/${contextId}/quotation-versions?draftKey=${encodeURIComponent(draftKey)}`
+          : `/api/lead/${contextId}/quotation-draft?documentType=detail&slot=${slotIndex}`
+        const response = await fetch(url, { cache: 'no-store' })
         const result = await response.json()
         if (response.ok && result?.success && result?.data) {
           const source = result.data.draft ?? result.data.defaultDetailDraft
@@ -97,6 +102,7 @@ export function DetailQuotationLivePreview({
               context,
               contextId,
               slotIndex,
+              draftKey,
               clientName: content.clientName || result.data.lead?.name || 'Client',
               clientAddress: content.clientAddress || result.data.lead?.location || null,
               quotationType: validQType,
@@ -143,7 +149,7 @@ export function DetailQuotationLivePreview({
     }
 
     setLoading(false)
-  }, [context, contextId, slotIndex])
+  }, [context, contextId, slotIndex, draftKey])
 
   const handleDownloadPdf = useCallback(async () => {
     if (!payload) return
@@ -196,10 +202,10 @@ export function DetailQuotationLivePreview({
   useEffect(() => {
     void loadPayload()
     return subscribeDetailPreview(context, contextId, () => {
-      const next = readDetailPreview(context, contextId, slotIndex)
+      const next = readDetailPreview(context, contextId, slotIndex, draftKey)
       if (next) setPayload(sanitizePreviewPayload(next))
-    }, slotIndex)
-  }, [context, contextId, loadPayload, slotIndex])
+    }, slotIndex, draftKey)
+  }, [context, contextId, loadPayload, slotIndex, draftKey])
 
   useEffect(() => {
     if (autoDownload && payload && !downloadedRef.current && !downloading) {

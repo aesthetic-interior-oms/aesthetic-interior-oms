@@ -150,27 +150,32 @@ type QuotationLineItem = {
   completed?: boolean
 }
 
-function isBaselineDraft(draftKey: string, index: number): boolean {
-  if (index === 0) return true
-  if (draftKey === 'detail' || draftKey === 'detail:slot:1' || draftKey === 'pc:slot:1' || draftKey.startsWith('short:')) {
-    return true
-  }
-  return false
+function isBaselineDraft(draftKey: string): boolean {
+  return (
+    draftKey === 'detail' ||
+    draftKey === 'detail:slot:1' ||
+    draftKey === 'pc:slot:1'
+  )
 }
 
-function draftVersionLabel(draftKey: string, quotationType?: string, index: number = 0): string {
-  if (index === 0) {
+function draftVersionLabel(draftKey: string, content?: unknown, index: number = 0): string {
+  if (isBaselineDraft(draftKey)) {
     return 'Version 1 (Original Agreement)'
   }
+  const contentObj = content && typeof content === 'object' ? (content as Record<string, unknown>) : null
+  const customTitle =
+    typeof contentObj?.versionTitle === 'string' && contentObj.versionTitle.trim()
+      ? contentObj.versionTitle.trim()
+      : null
   if (draftKey.startsWith('pc:slot:')) {
     const slot = draftKey.replace('pc:slot:', '')
-    return `Version ${slot}`
+    return customTitle || `Version ${slot}`
   }
   if (draftKey.includes(':slot:')) {
     const slot = draftKey.split(':slot:')[1]
-    return `Version ${slot}`
+    return customTitle || `Version ${slot}`
   }
-  return `Version ${index + 1}`
+  return customTitle || `Version ${index + 1}`
 }
 
 export default function PCProjectDetailPage() {
@@ -232,9 +237,6 @@ export default function PCProjectDetailPage() {
       const data = (await response.json()) as { success: boolean; data?: LeadDetail; error?: string }
       if (data.success && data.data) {
         setLead(data.data)
-        if (data.data.quotationDrafts.length > 0) {
-          setSelectedDraftId((prev) => prev ?? data.data!.quotationDrafts[0].id)
-        }
       } else {
         toast.error(data.error ?? 'Failed to load project')
       }
@@ -252,14 +254,34 @@ export default function PCProjectDetailPage() {
 
   const sortedDrafts = useMemo(() => {
     if (!lead?.quotationDrafts) return []
-    // Sort drafts: baseline first, then version slots in ascending order
-    return [...lead.quotationDrafts].sort((a, b) => {
-      const isABaseline = isBaselineDraft(a.draftKey, 0)
-      const isBBaseline = isBaselineDraft(b.draftKey, 0)
-      if (isABaseline && !isBBaseline) return -1
-      if (!isABaseline && isBBaseline) return 1
-      return new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()
-    })
+    // Exclude :owner: duplicates, short quotations, and named draft explorations (version:)
+    // when standard detail/PC slots exist; deduplicate Slot 1 ('detail' vs 'detail:slot:1' vs 'pc:slot:1').
+    const coreDetailDrafts = lead.quotationDrafts.filter(
+      (d) =>
+        !d.draftKey.includes(':owner:') &&
+        !d.draftKey.startsWith('short:') &&
+        !d.draftKey.includes('version:') &&
+        (d.draftKey === 'detail' || d.draftKey.startsWith('detail:slot:') || d.draftKey.startsWith('pc:slot:')),
+    )
+    const pool =
+      coreDetailDrafts.length > 0
+        ? coreDetailDrafts
+        : lead.quotationDrafts.filter((d) => !d.draftKey.includes(':owner:') && !d.draftKey.startsWith('short:'))
+
+    // Deduplicate baseline Slot 1 ('detail', 'detail:slot:1', 'pc:slot:1') keeping FINALIZED / most recent
+    const baselineCandidates = pool
+      .filter((d) => isBaselineDraft(d.draftKey))
+      .sort((a, b) => {
+        if (a.status === 'FINALIZED' && b.status !== 'FINALIZED') return -1
+        if (a.status !== 'FINALIZED' && b.status === 'FINALIZED') return 1
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      })
+    const bestBaseline = baselineCandidates[0] ?? null
+    const others = pool
+      .filter((d) => !isBaselineDraft(d.draftKey))
+      .sort((a, b) => new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime())
+
+    return bestBaseline ? [bestBaseline, ...others] : others
   }, [lead?.quotationDrafts])
 
   const selectedDraft = useMemo(() => {
@@ -267,15 +289,10 @@ export default function PCProjectDetailPage() {
     return sortedDrafts.find((d) => d.id === selectedDraftId) ?? sortedDrafts[0]
   }, [sortedDrafts, selectedDraftId])
 
-  const selectedDraftIndex = useMemo(() => {
-    if (!selectedDraft) return 0
-    return sortedDrafts.findIndex((d) => d.id === selectedDraft.id)
-  }, [sortedDrafts, selectedDraft])
-
   const isSelectedBaseline = useMemo(() => {
     if (!selectedDraft) return true
-    return isBaselineDraft(selectedDraft.draftKey, selectedDraftIndex)
-  }, [selectedDraft, selectedDraftIndex])
+    return isBaselineDraft(selectedDraft.draftKey)
+  }, [selectedDraft])
 
   const selectedDraftSlotIndex = useMemo(() => {
     if (!selectedDraft) return 1
@@ -1277,7 +1294,12 @@ export default function PCProjectDetailPage() {
                     </Link>
 
                     <Link
-                      href={buildDetailPreviewUrl({ context: 'lead', contextId: lead.id, slotIndex: selectedDraftSlotIndex })}
+                      href={buildDetailPreviewUrl({
+                        context: 'lead',
+                        contextId: lead.id,
+                        slotIndex: selectedDraftSlotIndex,
+                        draftKey: selectedDraft.draftKey,
+                      })}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted transition-colors"
@@ -1287,7 +1309,13 @@ export default function PCProjectDetailPage() {
                     </Link>
 
                     <Link
-                      href={buildDetailPreviewUrl({ context: 'lead', contextId: lead.id, slotIndex: selectedDraftSlotIndex, download: true })}
+                      href={buildDetailPreviewUrl({
+                        context: 'lead',
+                        contextId: lead.id,
+                        slotIndex: selectedDraftSlotIndex,
+                        draftKey: selectedDraft.draftKey,
+                        download: true,
+                      })}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-md border bg-primary text-primary-foreground px-3 py-1.5 text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm"
@@ -1308,9 +1336,9 @@ export default function PCProjectDetailPage() {
                     Versions:
                   </span>
                   {sortedDrafts.map((draft, idx) => {
-                    const isSelected = selectedDraftId === draft.id || (!selectedDraftId && idx === 0)
-                    const isBaseline = isBaselineDraft(draft.draftKey, idx)
-                    const label = draftVersionLabel(draft.draftKey, draft.quotationType, idx)
+                    const isSelected = selectedDraft?.id === draft.id
+                    const isBaseline = isBaselineDraft(draft.draftKey)
+                    const label = draftVersionLabel(draft.draftKey, draft.content, idx)
                     const isDeletingThis = deletingDraftId === draft.id
 
                     return (
@@ -1368,7 +1396,14 @@ export default function PCProjectDetailPage() {
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     <span>
-                      Active View: <strong className="text-foreground">{draftVersionLabel(selectedDraft.draftKey, selectedDraft.quotationType, selectedDraftIndex)}</strong>
+                      Active View:{' '}
+                      <strong className="text-foreground">
+                        {draftVersionLabel(
+                          selectedDraft.draftKey,
+                          selectedDraft.content,
+                          Math.max(0, sortedDrafts.findIndex((d) => d.id === selectedDraft.id)),
+                        )}
+                      </strong>
                     </span>
                     {isSelectedBaseline ? (
                       <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-200 text-[10px] gap-1">
