@@ -3020,6 +3020,8 @@ export function CadPhaseQueueBoard({
         }}
         leadId={viewFilesLead?.id ?? null}
         leadName={viewFilesLead?.name}
+        showQuotationTab
+        additionalFiles={viewFilesLead?.attachments ?? []}
         onSubmitted={() => void loadLeads()}
       />
     </div>

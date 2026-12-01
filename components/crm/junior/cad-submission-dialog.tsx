@@ -44,6 +44,8 @@ import {
 import { uploadDirectGCSFile, type UploadedGCSFileMeta } from '@/lib/client-gcs-upload'
 import { CAD_BUCKET_UPLOAD_LIMIT_MESSAGE, CAD_BUCKET_UPLOAD_MAX_BYTES, formatBytesToMbLabel } from '@/lib/upload-limits'
 import { getSmartDownloadUrl } from '@/lib/download-utils'
+import { buildDetailPreviewUrl } from '@/lib/detail-quotation-preview-sync'
+import { buildShortPreviewUrl } from '@/lib/short-quotation-preview-sync'
 
 export type CadSubmissionRow = {
   id: string
@@ -129,14 +131,18 @@ export function CadSubmissionDialog({
   leadId,
   leadName,
   onSubmitted,
+  showQuotationTab = false,
+  additionalFiles = [],
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   leadId: string | null
   leadName?: string
   onSubmitted?: () => void
+  showQuotationTab?: boolean
+  additionalFiles?: Array<{ id: string; fileName: string; url: string; fileType: string }>
 }) {
-  const [activeTab, setActiveTab] = useState<'upload' | 'history'>('upload')
+  const [activeTab, setActiveTab] = useState<'upload' | 'history' | 'quotations'>('upload')
   const [loadingData, setLoadingData] = useState(false)
   const [submissions, setSubmissions] = useState<SubmissionRecord[]>([])
   const [nextVersionNumber, setNextVersionNumber] = useState(1)
@@ -151,6 +157,48 @@ export function CadSubmissionDialog({
   const [submissionRows, setSubmissionRows] = useState<CadSubmissionRow[]>([createCadSubmissionRow()])
   const [submittingWork, setSubmittingWork] = useState(false)
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null)
+  const [quotationLoading, setQuotationLoading] = useState(false)
+  const [quotationError, setQuotationError] = useState<string | null>(null)
+  const [detailOptions, setDetailOptions] = useState<Array<{ slotIndex: number; title: string; grandTotal: number; exists: boolean }>>([])
+  const [shortOptions, setShortOptions] = useState<Array<{ tier: string; grandTotal: number }>>([])
+  const [namedQuotationVersions, setNamedQuotationVersions] = useState<Array<{
+    id: string; draftKey: string; versionTitle: string; documentType: 'short' | 'detail';
+    packageTier: string | null; grandTotal: number; updatedAt: string
+  }>>([])
+
+  const loadQuotationData = useCallback(async () => {
+    if (!leadId || !showQuotationTab) return
+    setQuotationLoading(true)
+    setQuotationError(null)
+    try {
+      const tiers = ['PLATINUM', 'PREMIUM', 'LUXURY', 'MIX']
+      const [detailResponse, namedResponse, ...shortResponses] = await Promise.all([
+        fetch(`/api/lead/${leadId}/quotation-draft?documentType=detail&slot=1`, { cache: 'no-store' }),
+        fetch(`/api/lead/${leadId}/quotation-versions`, { cache: 'no-store' }),
+        ...tiers.map((tier) => fetch(`/api/lead/${leadId}/quotation-draft?documentType=short&packageTier=${tier}`, { cache: 'no-store' })),
+      ])
+      const [detailPayload, namedPayload, ...shortPayloads] = await Promise.all([
+        detailResponse.json(), namedResponse.json(), ...shortResponses.map((response) => response.json()),
+      ])
+      if (!detailResponse.ok || !detailPayload?.success) throw new Error(detailPayload?.error ?? 'Failed to load detail quotations')
+      if (!namedResponse.ok || !namedPayload?.success) throw new Error(namedPayload?.error ?? 'Failed to load named quotation versions')
+      const availableSlots = Array.isArray(detailPayload.data?.availableSlots) ? detailPayload.data.availableSlots : []
+      setDetailOptions(availableSlots.filter((slot: any) => slot.exists).map((slot: any) => ({
+        slotIndex: slot.slotIndex, title: slot.title || `Detail Quotation ${slot.slotIndex}`, grandTotal: Number(slot.grandTotal) || 0, exists: true,
+      })))
+      setShortOptions(shortPayloads.flatMap((payload: any, index: number) => {
+        if (!payload?.success || !payload.data?.draft) return []
+        return [{ tier: tiers[index], grandTotal: Number(payload.data.draft.grandTotal) || 0 }]
+      }))
+      setNamedQuotationVersions((namedPayload.data?.versions ?? []).filter((version: any) =>
+        version.documentType === 'short' || version.documentType === 'detail',
+      ))
+    } catch (error) {
+      setQuotationError(error instanceof Error ? error.message : 'Failed to load quotation files')
+    } finally {
+      setQuotationLoading(false)
+    }
+  }, [leadId, showQuotationTab])
 
   const loadCadWorkData = useCallback(async () => {
     if (!leadId) return
@@ -182,12 +230,13 @@ export function CadSubmissionDialog({
   useEffect(() => {
     if (open && leadId) {
       void loadCadWorkData()
-      setActiveTab('upload')
+      void loadQuotationData()
+      setActiveTab(showQuotationTab ? 'quotations' : 'upload')
       setVersionTitle('')
       setSubmissionNote('')
       setSubmissionRows([createCadSubmissionRow()])
     }
-  }, [open, leadId, loadCadWorkData])
+  }, [open, leadId, loadCadWorkData, loadQuotationData])
 
   const addSubmissionRow = () => {
     setSubmissionRows((prev) => [...prev, createCadSubmissionRow()])
@@ -344,21 +393,82 @@ export function CadSubmissionDialog({
           </div>
 
           <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as any)} className="w-full mt-4">
-            <TabsList className="grid w-full grid-cols-2">
+            <TabsList className={`grid w-full ${showQuotationTab ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              {showQuotationTab ? (
+                <TabsTrigger value="quotations" className="flex items-center gap-2">
+                  <FileText className="h-4 w-4" />
+                  Quotation Versions & PDFs
+                </TabsTrigger>
+              ) : null}
               <TabsTrigger value="upload" className="flex items-center gap-2">
                 <Upload className="h-4 w-4" />
                 {isResubmission ? 'Upload New Revision' : 'New Submission'}
               </TabsTrigger>
               <TabsTrigger value="history" className="flex items-center gap-2">
                 <History className="h-4 w-4" />
-                Versions & Uploaded Files ({submissions.length})
+                CAD Files ({totalFilesCount})
               </TabsTrigger>
             </TabsList>
           </Tabs>
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {loadingData ? (
+          {activeTab === 'quotations' && showQuotationTab ? (
+            <div className="space-y-6">
+              {quotationLoading ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-muted-foreground">
+                  <Loader2 className="h-5 w-5 animate-spin" /> Loading quotation versions and PDFs...
+                </div>
+              ) : quotationError ? (
+                <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{quotationError}</div>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">Saved quotation options and named versions for {leadName || 'this lead'}.</p>
+                  {detailOptions.length > 0 ? (
+                    <section className="space-y-2">
+                      <h3 className="text-sm font-semibold">Detail Quotation Options</h3>
+                      {detailOptions.map((option) => {
+                        const preview = buildDetailPreviewUrl({ context: 'lead', contextId: leadId!, slotIndex: option.slotIndex })
+                        const download = buildDetailPreviewUrl({ context: 'lead', contextId: leadId!, slotIndex: option.slotIndex, download: true })
+                        return <QuotationFileRow key={`detail-${option.slotIndex}`} title={option.title} total={option.grandTotal} previewUrl={preview} downloadUrl={download} />
+                      })}
+                    </section>
+                  ) : null}
+                  {shortOptions.length > 0 ? (
+                    <section className="space-y-2">
+                      <h3 className="text-sm font-semibold">Short Quotation Tiers</h3>
+                      {shortOptions.map((option) => {
+                        const preview = buildShortPreviewUrl({ context: 'lead', contextId: leadId!, packageTier: option.tier })
+                        const download = buildShortPreviewUrl({ context: 'lead', contextId: leadId!, packageTier: option.tier, download: true })
+                        return <QuotationFileRow key={`short-${option.tier}`} title={`${option.tier} Short Quotation`} total={option.grandTotal} previewUrl={preview} downloadUrl={download} />
+                      })}
+                    </section>
+                  ) : null}
+                  {(['detail', 'short'] as const).map((documentType) => {
+                    const versions = namedQuotationVersions.filter((version) => version.documentType === documentType)
+                    if (versions.length === 0) return null
+                    return (
+                      <section key={documentType} className="space-y-2">
+                        <h3 className="text-sm font-semibold">Saved Named {documentType === 'detail' ? 'Detail' : 'Short'} Versions</h3>
+                        {versions.map((version) => {
+                          const preview = documentType === 'detail'
+                            ? buildDetailPreviewUrl({ context: 'lead', contextId: leadId!, draftKey: version.draftKey })
+                            : buildShortPreviewUrl({ context: 'lead', contextId: leadId!, packageTier: version.packageTier ?? undefined, draftKey: version.draftKey })
+                          const download = documentType === 'detail'
+                            ? buildDetailPreviewUrl({ context: 'lead', contextId: leadId!, draftKey: version.draftKey, download: true })
+                            : buildShortPreviewUrl({ context: 'lead', contextId: leadId!, packageTier: version.packageTier ?? undefined, draftKey: version.draftKey, download: true })
+                          return <QuotationFileRow key={version.id} title={version.versionTitle} detail={version.packageTier ? `${version.packageTier} • Updated ${formatSubmittedDate(version.updatedAt)}` : `Updated ${formatSubmittedDate(version.updatedAt)}`} total={version.grandTotal} previewUrl={preview} downloadUrl={download} />
+                        })}
+                      </section>
+                    )
+                  })}
+                  {detailOptions.length === 0 && shortOptions.length === 0 && namedQuotationVersions.length === 0 ? (
+                    <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">No saved quotation options or named versions yet.</div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : loadingData ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-muted-foreground">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
               <p className="text-sm">Loading submission details...</p>
@@ -513,11 +623,13 @@ export function CadSubmissionDialog({
               {activeTab === 'history' && (
                 <div className="space-y-4">
                   {submissions.length === 0 ? (
-                    <div className="py-12 text-center text-muted-foreground border-2 border-dashed border-border rounded-lg">
-                      <History className="h-8 w-8 mx-auto mb-2 opacity-40" />
-                      <p className="text-sm font-medium">No previous submissions yet.</p>
-                      <p className="text-xs mt-1">Upload files in the first tab to create Version 1.</p>
-                    </div>
+                    additionalFiles.length === 0 ? (
+                      <div className="py-12 text-center text-muted-foreground border-2 border-dashed border-border rounded-lg">
+                        <History className="h-8 w-8 mx-auto mb-2 opacity-40" />
+                        <p className="text-sm font-medium">No previous CAD submissions yet.</p>
+                        <p className="text-xs mt-1">Upload files in the first tab to create Version 1.</p>
+                      </div>
+                    ) : null
                   ) : (
                     submissions.map((sub, index) => (
                       <div
@@ -615,6 +727,29 @@ export function CadSubmissionDialog({
                       </div>
                     ))
                   )}
+                  {additionalFiles.length > 0 ? (
+                    <section className="space-y-3">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">Other Uploaded Files ({additionalFiles.length})</h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {additionalFiles.map((file) => (
+                          <a
+                            key={file.id}
+                            href={getSmartDownloadUrl(file.url, file.fileName)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download
+                            className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background p-2.5 transition hover:border-primary/40"
+                            title={file.fileName}
+                          >
+                            <FileText className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <span className="min-w-0 flex-1 truncate text-xs font-medium">{file.fileName}</span>
+                            <Badge variant="outline" className="shrink-0 text-[10px]">{file.fileType || 'FILE'}</Badge>
+                            <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          </a>
+                        ))}
+                      </div>
+                    </section>
+                  ) : null}
                 </div>
               )}
             </>
@@ -659,5 +794,39 @@ export function CadSubmissionDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function QuotationFileRow({
+  title,
+  detail,
+  total,
+  previewUrl,
+  downloadUrl,
+}: {
+  title: string
+  detail?: string
+  total: number
+  previewUrl: string
+  downloadUrl: string
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3">
+      <div className="min-w-0">
+        <p className="truncate text-sm font-medium">{title}</p>
+        <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">৳ {Number(total).toLocaleString('en-BD')}</span>
+          {detail ? <span>{detail}</span> : null}
+        </div>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        <Button asChild size="sm" variant="outline" className="h-8">
+          <a href={previewUrl} target="_blank" rel="noopener noreferrer">Preview PDF</a>
+        </Button>
+        <Button asChild size="sm" className="h-8 gap-1.5">
+          <a href={downloadUrl} target="_blank" rel="noopener noreferrer"><Download className="h-3.5 w-3.5" /> Download</a>
+        </Button>
+      </div>
+    </div>
   )
 }
