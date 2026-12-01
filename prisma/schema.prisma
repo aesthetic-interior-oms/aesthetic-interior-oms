@@ -235,6 +235,7 @@ model User {
   purchaseOrdersLeadVerified PurchaseOrder[]  @relation("PurchaseOrderLeadVerifiedBy")
   purchaseOrdersApproved     PurchaseOrder[]  @relation("PurchaseOrderApprovedBy")
   purchaseOrdersRejected     PurchaseOrder[]  @relation("PurchaseOrderRejectedBy")
+  purchaseOrdersDeliveryScheduled PurchaseOrder[] @relation("PurchaseOrderDeliveryScheduledBy")
   siteItemCompletionRequested SiteItemCompletionRequest[] @relation("SiteItemCompletionRequestedBy")
   siteItemCompletionReviewed  SiteItemCompletionRequest[] @relation("SiteItemCompletionReviewedBy")
   quotationWorkSubmissions    QuotationWorkSubmission[]   @relation("QuotationWorkSubmittedBy")
@@ -2195,6 +2196,11 @@ enum PurchaseOrderStatus {
   FULFILLED
 }
 
+enum PurchaseDeliveryLocation {
+  SITE
+  INVENTORY
+}
+
 model PurchaseOrder {
   id                  String              @id @default(cuid())
   poNo                String              @unique
@@ -2205,6 +2211,10 @@ model PurchaseOrder {
   supplierName        String?
   notes               String?
   accountsNote        String?
+  expectedDeliveryDate DateTime?
+  deliveryLocation    PurchaseDeliveryLocation?
+  deliveryScheduledAt DateTime?
+  deliveryScheduledById String?
   createdById         String
   leadVerifiedById    String?
   leadVerifiedAt      DateTime?
@@ -2223,9 +2233,11 @@ model PurchaseOrder {
   leadVerifiedBy      User?               @relation("PurchaseOrderLeadVerifiedBy", fields: [leadVerifiedById], references: [id])
   approvedBy          User?                          @relation("PurchaseOrderApprovedBy", fields: [approvedById], references: [id])
   rejectedBy          User?                          @relation("PurchaseOrderRejectedBy", fields: [rejectedById], references: [id])
+  deliveryScheduledBy User?               @relation("PurchaseOrderDeliveryScheduledBy", fields: [deliveryScheduledById], references: [id], onDelete: SetNull)
   walletTransactions  ProcurementWalletTransaction[]
 
   @@index([leadId])
   @@index([status])
   @@index([createdById])
+  @@index([expectedDeliveryDate])
 }

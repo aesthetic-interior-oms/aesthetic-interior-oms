@@ -46,7 +46,16 @@ export async function GET() {
           items: true,
           createdBy: { select: { fullName: true } },
           purchaseOrder: {
-            select: { id: true, poNo: true, status: true, totalAmount: true },
+            select: {
+              id: true,
+              poNo: true,
+              status: true,
+              totalAmount: true,
+              expectedDeliveryDate: true,
+              deliveryLocation: true,
+              deliveryScheduledAt: true,
+              deliveryScheduledBy: { select: { id: true, fullName: true } },
+            },
           },
         },
         orderBy: { createdAt: 'desc' },
