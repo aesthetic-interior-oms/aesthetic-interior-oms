@@ -44,7 +44,20 @@ export async function GET(request: NextRequest, context: RouteContext) {
                 select: { id: true, fullName: true },
               },
               purchaseOrder: {
-                select: { id: true, poNo: true, status: true, totalAmount: true },
+                select: {
+                  id: true,
+                  poNo: true,
+                  status: true,
+                  totalAmount: true,
+                  rejectionReason: true,
+                  leadVerificationNote: true,
+                  accountsNote: true,
+                  leadVerifiedAt: true,
+                  approvedAt: true,
+                  leadVerifiedBy: { select: { fullName: true } },
+                  approvedBy: { select: { fullName: true } },
+                  rejectedBy: { select: { fullName: true } },
+                },
               },
               items: {
                 orderBy: { billedAt: 'asc' },
@@ -124,6 +137,27 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         { ok: false, error: 'Invalid requisition status' },
         { status: 400 },
       )
+    }
+
+    if (status === 'FULFILLED') {
+      const pendingPoCount = await prisma.purchaseOrder.count({
+        where: {
+          indent: { requisitionId: id },
+          status: {
+            in: ['PENDING_LEAD_APPROVAL', 'PENDING_ACCOUNTS_APPROVAL', 'APPROVED'],
+          },
+        },
+      })
+      if (pendingPoCount > 0) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              'Verify & complete all open Purchase Orders before marking the requisition fulfilled.',
+          },
+          { status: 409 },
+        )
+      }
     }
 
     const updated = await prisma.materialRequisition.update({

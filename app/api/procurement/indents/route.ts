@@ -48,7 +48,20 @@ export async function GET(request: Request) {
         select: { id: true, fullName: true },
       },
       purchaseOrder: {
-        select: { id: true, poNo: true, status: true, totalAmount: true },
+        select: {
+          id: true,
+          poNo: true,
+          status: true,
+          totalAmount: true,
+          rejectionReason: true,
+          leadVerificationNote: true,
+          accountsNote: true,
+          leadVerifiedAt: true,
+          approvedAt: true,
+          leadVerifiedBy: { select: { fullName: true } },
+          approvedBy: { select: { fullName: true } },
+          rejectedBy: { select: { fullName: true } },
+        },
       },
       items: {
         orderBy: { billedAt: 'asc' },
