@@ -57,6 +57,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
                   leadVerifiedBy: { select: { fullName: true } },
                   approvedBy: { select: { fullName: true } },
                   rejectedBy: { select: { fullName: true } },
+                  expectedDeliveryDate: true,
+                  deliveryLocation: true,
+                  deliveryScheduledAt: true,
+                  deliveryScheduledBy: { select: { id: true, fullName: true } },
                 },
               },
               items: {

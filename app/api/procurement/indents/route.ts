@@ -61,6 +61,10 @@ export async function GET(request: Request) {
           leadVerifiedBy: { select: { fullName: true } },
           approvedBy: { select: { fullName: true } },
           rejectedBy: { select: { fullName: true } },
+          expectedDeliveryDate: true,
+          deliveryLocation: true,
+          deliveryScheduledAt: true,
+          deliveryScheduledBy: { select: { id: true, fullName: true } },
         },
       },
       items: {
