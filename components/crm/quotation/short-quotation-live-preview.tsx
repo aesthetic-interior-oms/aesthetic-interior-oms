@@ -38,12 +38,14 @@ export function ShortQuotationLivePreview({
   packageTier,
   draftKey,
   autoDownload = false,
+  checklist = false,
 }: {
   context: ShortPreviewContext
   contextId: string
   packageTier?: string
   draftKey?: string
   autoDownload?: boolean
+  checklist?: boolean
 }) {
   const [payload, setPayload] = useState<ShortPreviewPayload | null>(null)
   const [loading, setLoading] = useState(true)
@@ -95,7 +97,7 @@ export function ShortQuotationLivePreview({
     return subscribeShortPreview(context, contextId, () => void loadPayload(), packageTier, draftKey)
   }, [context, contextId, loadPayload, packageTier, draftKey])
 
-  const handleDownloadPdf = useCallback(async (currentPayload: ShortPreviewPayload) => {
+  const handleDownloadPdf = useCallback(async (currentPayload: ShortPreviewPayload, variant: 'quotation' | 'checklist' = 'quotation') => {
     setGeneratingPdf(true)
     try {
       const downloadedAt = new Date().toISOString()
@@ -105,11 +107,12 @@ export function ShortQuotationLivePreview({
         downloadedAt,
       })
       const safeClientName = (contentForDownload.clientName || 'Quotation').replace(/[^a-z0-9]/gi, '_').toLowerCase()
+      const prefix = variant === 'checklist' ? 'Short_Checklist_PDF' : 'Short_Quotation'
       await downloadPdfFromDocument(
-        <ShortQuotationDocument content={contentForDownload} />,
-        `Short_Quotation_${safeClientName}_${contentForDownload.quotationCode}.pdf`,
+        <ShortQuotationDocument content={contentForDownload} variant={variant} />,
+        `${prefix}_${safeClientName}_${contentForDownload.quotationCode}.pdf`,
       )
-      toast.success(`PDF downloaded with quotation code ${contentForDownload.quotationCode}`)
+      toast.success(`${variant === 'checklist' ? 'Checklist PDF' : 'PDF'} downloaded with quotation code ${contentForDownload.quotationCode}`)
     } catch (error) {
       console.error('PDF generation error:', error)
       toast.error(error instanceof Error ? error.message : 'Failed to generate PDF')
@@ -121,9 +124,9 @@ export function ShortQuotationLivePreview({
   useEffect(() => {
     if (autoDownload && payload && !downloadedRef.current && !generatingPdf) {
       downloadedRef.current = true
-      void handleDownloadPdf(payload)
+      void handleDownloadPdf(payload, checklist ? 'checklist' : 'quotation')
     }
-  }, [autoDownload, payload, generatingPdf, handleDownloadPdf])
+  }, [autoDownload, checklist, payload, generatingPdf, handleDownloadPdf])
 
   if (loading) {
     return (
@@ -158,19 +161,34 @@ export function ShortQuotationLivePreview({
           <p className="text-sm font-semibold">Short quotation live preview</p>
           <p className="text-xs text-muted-foreground">Updates automatically while you edit.</p>
         </div>
-        <Button type="button" disabled={generatingPdf} onClick={() => void handleDownloadPdf(payload)}>
-          {generatingPdf ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Generating PDF...
-            </>
-          ) : (
-            <>
-              <Download className="mr-2 h-4 w-4" />
-              Download Short Quotation PDF
-            </>
-          )}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" disabled={generatingPdf} onClick={() => void handleDownloadPdf(payload, 'checklist')}>
+            {generatingPdf ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Generating...
+              </>
+            ) : (
+              <>
+                <Download className="mr-2 h-4 w-4" />
+                Checklist PDF
+              </>
+            )}
+          </Button>
+          <Button type="button" disabled={generatingPdf} onClick={() => void handleDownloadPdf(payload, 'quotation')}>
+            {generatingPdf ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Generating PDF...
+              </>
+            ) : (
+              <>
+                <Download className="mr-2 h-4 w-4" />
+                Download Short Quotation PDF
+              </>
+            )}
+          </Button>
+        </div>
       </div>
       <ShortQuotationPrint content={payload.content} />
     </div>

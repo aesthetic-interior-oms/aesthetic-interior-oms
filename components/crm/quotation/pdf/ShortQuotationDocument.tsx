@@ -164,7 +164,14 @@ const FooterFixed = ({ content }: { content: ShortQuotationContent }) => (
   </View>
 )
 
-export function ShortQuotationDocument({ content }: { content: ShortQuotationContent }) {
+export function ShortQuotationDocument({
+  content,
+  variant = 'quotation',
+}: {
+  content: ShortQuotationContent
+  variant?: 'quotation' | 'checklist'
+}) {
+  const isChecklist = variant === 'checklist'
   const filteredContent: ShortQuotationContent = {
     ...content,
     rooms: content.rooms.map((room) => ({
@@ -183,68 +190,77 @@ export function ShortQuotationDocument({ content }: { content: ShortQuotationCon
 
   return (
     <Document>
-      <Page size="A4" style={styles.page}>
-        <WatermarkBackground /><GlobalHeader content={content} />
-        <View style={{ marginBottom: 8 }}>
-          <Text style={{ fontSize: 7, color: '#a57c00', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>Prepared For</Text>
-          <Text style={[styles.bold, { fontSize: 12, color: PRIMARY, marginBottom: 4, lineHeight: 1.25 }]}>{content.clientName}</Text>
-          {content.clientAddress ? <Text style={{ fontSize: 10, color: '#555', lineHeight: 1.4 }}><Text style={styles.bold}>Address: </Text>{content.clientAddress}</Text> : null}
-        </View>
-        {content.subject ? <Text style={{ fontSize: 10, marginBottom: 8 }}><Text style={styles.bold}>Subject: </Text>{content.subject}</Text> : null}
-        {cleanIntro ? <View style={{ marginBottom: 8 }}><Text style={[styles.bold, { fontSize: 10, marginBottom: 8 }]}>Dear Sir,</Text><Text style={{ fontSize: 10, textAlign: 'justify', lineHeight: 1.5 }}>{cleanIntro}</Text></View> : null}
-        <Text style={styles.sectionTitle}>
-          {content.packageTier === 'MIX' ? 'Tentative Quotation Summary' : `${content.packageTier} Tentative Quotation Summary`}
-        </Text>
-        <View style={[styles.tHead, { borderTopWidth: 0, borderLeftWidth: 0, borderRightWidth: 0 }]}><Text style={[styles.thCol, styles.wSumSl]}>SL</Text><Text style={[styles.thCol, styles.wSumName]}>Description</Text><Text style={[styles.thCol, styles.wSumTotal]}>Amount</Text></View>
-        {summary.floors.map((entry, index) => (
-          <View key={entry.floor.id}>
-            <View style={[styles.tRow, styles.summaryFloorRow]}>
-              <Text style={[styles.tdCol, styles.wSumSl, { borderRightWidth: 0 }]}>{String(index + 1).padStart(2, '0')}</Text>
-              <Text style={[styles.tdCol, styles.wSumName, { borderRightWidth: 0 }]}>{softWrapPdfText(entry.floor.name)}</Text>
-              <Text style={[styles.tdCol, styles.wSumTotal, styles.bold, { borderRightWidth: 0 }]}>{formatCurrency(entry.total)}</Text>
+      {!isChecklist ? (
+        <Page size="A4" style={styles.page}>
+          <WatermarkBackground /><GlobalHeader content={content} />
+          <View style={{ marginBottom: 8 }}>
+            <Text style={{ fontSize: 7, color: '#a57c00', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>Prepared For</Text>
+            <Text style={[styles.bold, { fontSize: 12, color: PRIMARY, marginBottom: 4, lineHeight: 1.25 }]}>{content.clientName}</Text>
+            {content.clientAddress ? <Text style={{ fontSize: 10, color: '#555', lineHeight: 1.4 }}><Text style={styles.bold}>Address: </Text>{content.clientAddress}</Text> : null}
+          </View>
+          {content.subject ? <Text style={{ fontSize: 10, marginBottom: 8 }}><Text style={styles.bold}>Subject: </Text>{content.subject}</Text> : null}
+          {cleanIntro ? <View style={{ marginBottom: 8 }}><Text style={[styles.bold, { fontSize: 10, marginBottom: 8 }]}>Dear Sir,</Text><Text style={{ fontSize: 10, textAlign: 'justify', lineHeight: 1.5 }}>{cleanIntro}</Text></View> : null}
+          <Text style={styles.sectionTitle}>
+            {content.packageTier === 'MIX' ? 'Tentative Quotation Summary' : `${content.packageTier} Tentative Quotation Summary`}
+          </Text>
+          <View style={[styles.tHead, { borderTopWidth: 0, borderLeftWidth: 0, borderRightWidth: 0 }]}><Text style={[styles.thCol, styles.wSumSl]}>SL</Text><Text style={[styles.thCol, styles.wSumName]}>Description</Text><Text style={[styles.thCol, styles.wSumTotal]}>Amount</Text></View>
+          {summary.floors.map((entry, index) => (
+            <View key={entry.floor.id}>
+              <View style={[styles.tRow, styles.summaryFloorRow]}>
+                <Text style={[styles.tdCol, styles.wSumSl, { borderRightWidth: 0 }]}>{String(index + 1).padStart(2, '0')}</Text>
+                <Text style={[styles.tdCol, styles.wSumName, { borderRightWidth: 0 }]}>{softWrapPdfText(entry.floor.name)}</Text>
+                <Text style={[styles.tdCol, styles.wSumTotal, styles.bold, { borderRightWidth: 0 }]}>{formatCurrency(entry.total)}</Text>
+              </View>
             </View>
-          </View>
-        ))}
-        <View style={styles.grandTotalRow}><Text style={styles.grandTotalLabel}>GRAND TOTAL</Text><Text style={styles.grandTotalValue}>{formatCurrency(summary.grandTotal)}</Text></View>
-        <Text style={styles.inWords}>In Words: {amountInWordsTaka(summary.grandTotal)}</Text>
+          ))}
+          <View style={styles.grandTotalRow}><Text style={styles.grandTotalLabel}>GRAND TOTAL</Text><Text style={styles.grandTotalValue}>{formatCurrency(summary.grandTotal)}</Text></View>
+          <Text style={styles.inWords}>In Words: {amountInWordsTaka(summary.grandTotal)}</Text>
 
-        {content.terms ? (
-          <View style={{ marginTop: 14 }}>
-            <Text style={styles.sectionTitle}>Terms &amp; Conditions</Text>
-            {content.terms
-              .split('\n')
-              .filter((l) => l.trim())
-              .map((line, index) => {
-                const colonIndex = line.indexOf(':')
-                let header = ''
-                let body = line.trim()
-                if (colonIndex > 0) {
-                  header = line.slice(0, colonIndex + 1).trim()
-                  body = line.slice(colonIndex + 1).trim()
-                }
-                return (
-                  <View key={index} style={{ marginTop: 6 }}>
-                    {header ? (
-                      <Text style={{ fontSize: 9, fontWeight: 'bold', color: PRIMARY, marginBottom: 1 }}>
-                        {header}
+          {content.terms ? (
+            <View style={{ marginTop: 14 }}>
+              <Text style={styles.sectionTitle}>Terms &amp; Conditions</Text>
+              {content.terms
+                .split('\n')
+                .filter((l) => l.trim())
+                .map((line, index) => {
+                  const colonIndex = line.indexOf(':')
+                  let header = ''
+                  let body = line.trim()
+                  if (colonIndex > 0) {
+                    header = line.slice(0, colonIndex + 1).trim()
+                    body = line.slice(colonIndex + 1).trim()
+                  }
+                  return (
+                    <View key={index} style={{ marginTop: 6 }}>
+                      {header ? (
+                        <Text style={{ fontSize: 9, fontWeight: 'bold', color: PRIMARY, marginBottom: 1 }}>
+                          {header}
+                        </Text>
+                      ) : null}
+                      <Text style={{ fontSize: 8, lineHeight: 1.4, color: '#333' }}>
+                        {softWrapPdfText(body)}
                       </Text>
-                    ) : null}
-                    <Text style={{ fontSize: 8, lineHeight: 1.4, color: '#333' }}>
-                      {softWrapPdfText(body)}
-                    </Text>
-                  </View>
-                )
-              })}
-          </View>
-        ) : null}
+                    </View>
+                  )
+                })}
+            </View>
+          ) : null}
 
-        <FooterFixed content={content} />
-      </Page>
-        {summary.floors.map((floor) => (
+          <FooterFixed content={content} />
+        </Page>
+      ) : null}
+        {summary.floors.map((floor, floorIndex) => (
           <Page key={floor.floor.id} size="A4" style={styles.page}>
             <WatermarkBackground />
             <GlobalHeader content={content} showDate={false} />
-            <Text style={styles.sectionTitle}>{softWrapPdfText(floor.floor.name)}</Text>
+            {isChecklist && floorIndex === 0 ? (
+              <View style={{ marginBottom: 8 }}>
+                <Text style={{ fontSize: 7, color: '#a57c00', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>Prepared For</Text>
+                <Text style={[styles.bold, { fontSize: 12, color: PRIMARY, marginBottom: 4, lineHeight: 1.25 }]}>{content.clientName}</Text>
+                {content.clientAddress ? <Text style={{ fontSize: 10, color: '#555', lineHeight: 1.4 }}><Text style={styles.bold}>Address: </Text>{content.clientAddress}</Text> : null}
+              </View>
+            ) : null}
+            <Text style={[styles.sectionTitle, isChecklist && floorIndex === 0 ? { marginTop: 0 } : {}]}>{softWrapPdfText(floor.floor.name)}</Text>
             <View style={styles.tHead}>
               <Text style={[styles.thCol, styles.wSl]}>SL</Text>
               <Text style={[styles.thCol, styles.wName]}>Name</Text>
@@ -274,7 +290,7 @@ export function ShortQuotationDocument({ content }: { content: ShortQuotationCon
                         )}
                       </View>
                       <View style={[styles.tdCol, styles.wPrice]}>
-                        {line.isLumpSum ? (
+                        {isChecklist ? null : line.isLumpSum ? (
                           <Text style={{ textAlign: 'right', fontSize: 8, color: '#555' }}>
                             {softWrapPdfText(line.unitPriceLabel?.trim() || 'as per project design')}
                           </Text>
@@ -283,7 +299,7 @@ export function ShortQuotationDocument({ content }: { content: ShortQuotationCon
                         )}
                       </View>
                       <View style={[styles.tdCol, styles.wTotal]}>
-                        {line.isLumpSum ? (
+                        {isChecklist ? null : line.isLumpSum ? (
                           <Text style={[styles.bold, { color: PRIMARY, textAlign: 'right' }]}>
                             {line.total > 0 ? formatAmount(line.total) : '--'}
                           </Text>
@@ -298,26 +314,32 @@ export function ShortQuotationDocument({ content }: { content: ShortQuotationCon
                     </View>
                   )
                 })}
-                <View style={{ marginTop: 4, flexDirection: 'row', justifyContent: 'flex-end' }}>
-                  <Text style={{ fontSize: 9, fontWeight: 'bold', color: PRIMARY, paddingRight: 10 }}>
-                    TOTAL FOR {softWrapPdfText(room.room.name).toUpperCase()}
-                  </Text>
-                  <Text style={{ fontSize: 9, fontWeight: 'bold', color: PRIMARY }}>
-                    {formatAmount(room.total)}
-                  </Text>
-                </View>
+                {!isChecklist ? (
+                  <View style={{ marginTop: 4, flexDirection: 'row', justifyContent: 'flex-end' }}>
+                    <Text style={{ fontSize: 9, fontWeight: 'bold', color: PRIMARY, paddingRight: 10 }}>
+                      TOTAL FOR {softWrapPdfText(room.room.name).toUpperCase()}
+                    </Text>
+                    <Text style={{ fontSize: 9, fontWeight: 'bold', color: PRIMARY }}>
+                      {formatAmount(room.total)}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             ))}
-            <View style={styles.grandTotalRow}>
-              <Text style={styles.grandTotalLabel}>TOTAL FOR {softWrapPdfText(floor.floor.name).toUpperCase()}</Text>
-              <Text style={styles.grandTotalValue}>{formatCurrency(floor.total)}</Text>
-            </View>
-            <Text style={styles.inWords}>In Words: {amountInWordsTaka(floor.total)}</Text>
+            {!isChecklist ? (
+              <>
+                <View style={styles.grandTotalRow}>
+                  <Text style={styles.grandTotalLabel}>TOTAL FOR {softWrapPdfText(floor.floor.name).toUpperCase()}</Text>
+                  <Text style={styles.grandTotalValue}>{formatCurrency(floor.total)}</Text>
+                </View>
+                <Text style={styles.inWords}>In Words: {amountInWordsTaka(floor.total)}</Text>
+              </>
+            ) : null}
             <FooterFixed content={content} />
           </Page>
         ))}
 
-        {content.footerNotes.length > 0 ? (
+        {!isChecklist && content.footerNotes.length > 0 ? (
           <Page size="A4" style={styles.page}>
             <WatermarkBackground />
             <GlobalHeader content={content} showDate={false} />

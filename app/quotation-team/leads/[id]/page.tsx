@@ -7,6 +7,7 @@ import { CrmPageHeader } from '@/components/crm/shared/page-header'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { QuotationWorkspace } from '@/components/crm/quotation/quotation-workspace'
 import { buildDetailPreviewUrl } from '@/lib/detail-quotation-preview-sync'
+import { buildShortPreviewUrl } from '@/lib/short-quotation-preview-sync'
 import { SummaryPdfButton } from '@/components/crm/quotation/pdf/summary-pdf-button'
 
 type LeadDetail = {
@@ -103,6 +104,14 @@ export default function QuotationLeadWorkspacePage() {
                     className="inline-flex w-fit items-center justify-center rounded-md border bg-white px-4 py-2 text-sm font-medium hover:bg-muted"
                   >
                     Checklist PDF
+                  </Link>
+                  <Link
+                    href={buildShortPreviewUrl({ context: 'lead', contextId: lead.id, download: true, checklist: true })}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex w-fit items-center justify-center rounded-md border bg-white px-4 py-2 text-sm font-medium hover:bg-muted"
+                  >
+                    Short Checklist PDF
                   </Link>
                   <SummaryPdfButton leadId={lead.id} leadName={lead.name} />
                 </div>

@@ -113,6 +113,7 @@ export function buildShortPreviewUrl(input: {
   packageTier?: string
   draftKey?: string
   download?: boolean
+  checklist?: boolean
 }) {
   const params = new URLSearchParams({
     context: input.context,
@@ -125,6 +126,9 @@ export function buildShortPreviewUrl(input: {
   }
   if (input.download) {
     params.set('download', 'true')
+  }
+  if (input.checklist) {
+    params.set('checklist', 'true')
   }
   return `/quotation-team/short-preview?${params.toString()}`
 }

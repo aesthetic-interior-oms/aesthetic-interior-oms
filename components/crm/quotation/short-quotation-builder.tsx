@@ -1238,7 +1238,7 @@ export function ShortQuotationBuilder({
     )
   }
 
-  const handleDownloadPdf = async () => {
+  const handleDownloadPdf = async (variant: 'quotation' | 'checklist' = 'quotation') => {
     if (!content) return
     setGeneratingPdf(true)
     try {
@@ -1283,11 +1283,12 @@ export function ShortQuotationBuilder({
       })
 
       const safeClientName = (contentForDownload.clientName || 'Quotation').replace(/[^a-z0-9]/gi, '_').toLowerCase()
+      const prefix = variant === 'checklist' ? 'Short_Checklist_PDF' : 'Short_Quotation'
       await downloadPdfFromDocument(
-        <ShortQuotationDocument content={contentForDownload} />,
-        `Short_Quotation_${safeClientName}_${contentForDownload.quotationCode}.pdf`,
+        <ShortQuotationDocument content={contentForDownload} variant={variant} />,
+        `${prefix}_${safeClientName}_${contentForDownload.quotationCode}.pdf`,
       )
-      toast.success(`PDF downloaded with quotation code ${contentForDownload.quotationCode}`)
+      toast.success(`${variant === 'checklist' ? 'Checklist PDF' : 'PDF'} downloaded with quotation code ${contentForDownload.quotationCode}`)
     } catch (error) {
       console.error('PDF generation error:', error)
       toast.error(error instanceof Error ? error.message : 'Failed to generate PDF')
@@ -1689,9 +1690,28 @@ export function ShortQuotationBuilder({
             </Button>
             <Button
               type="button"
+              variant="outline"
+              disabled={generatingPdf}
+              onClick={() => void handleDownloadPdf('checklist')}
+              title="Download short quotation checklist PDF with blank unit price and total columns"
+            >
+              {generatingPdf ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Download className="mr-2 h-4 w-4" />
+                  Checklist PDF
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
               variant="secondary"
               disabled={generatingPdf}
-              onClick={() => void handleDownloadPdf()}
+              onClick={() => void handleDownloadPdf('quotation')}
             >
               {generatingPdf ? (
                 <>
@@ -1851,7 +1871,27 @@ export function ShortQuotationBuilder({
             <ExternalLink className="mr-1.5 h-4 w-4" />
             Live Preview
           </Button>
-          <Button type="button" size="sm" variant="secondary" disabled={generatingPdf} onClick={() => void handleDownloadPdf()}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={generatingPdf}
+            onClick={() => void handleDownloadPdf('checklist')}
+            title="Download short quotation checklist PDF with blank unit price and total columns"
+          >
+            {generatingPdf ? (
+              <>
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                Generating...
+              </>
+            ) : (
+              <>
+                <Download className="mr-1.5 h-4 w-4" />
+                Checklist PDF
+              </>
+            )}
+          </Button>
+          <Button type="button" size="sm" variant="secondary" disabled={generatingPdf} onClick={() => void handleDownloadPdf('quotation')}>
             {generatingPdf ? (
               <>
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
