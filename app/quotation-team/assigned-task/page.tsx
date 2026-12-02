@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Download, FileText, Loader2, MapPin, UserRound, Sparkles, ClipboardList, PenTool, CheckCircle, RotateCcw, CalendarClock, RefreshCw, X, Search } from "lucide-react";
+import { AlertCircle, Download, FileText, Loader2, MapPin, UserRound, Sparkles, ClipboardList, PenTool, CheckCircle, RotateCcw, CalendarClock, RefreshCw, X, Search, ChevronRight, Layers } from "lucide-react";
 import { CrmPageHeader } from "@/components/crm/shared/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { toast } from "@/components/ui/sonner";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { uploadDirectGCSFile, type UploadedGCSFileMeta } from "@/lib/client-gcs-upload";
+import { formatCadSubmissionFileType } from "@/lib/cad-work";
 import {
   Dialog,
   DialogContent,
@@ -20,6 +21,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+
+type CadSubmissionFile = {
+  id: string;
+  fileName: string;
+  url: string;
+  fileType: string;
+  cadFileType: string;
+  sizeBytes: number | null;
+};
+
+type CadSubmission = {
+  id: string;
+  versionNumber: number;
+  versionName: string | null;
+  note: string | null;
+  submittedAt: string;
+  createdAt: string;
+  submittedBy: { id: string; fullName: string } | null;
+  files: CadSubmissionFile[];
+};
 
 type TaskLead = {
   id: string;
@@ -81,6 +102,7 @@ type TaskLead = {
     url: string;
     fileType: string | null;
   }>;
+  cadSubmissions?: CadSubmission[];
 };
 
 function formatLabel(value: string | null | undefined) {
@@ -98,6 +120,39 @@ function formatLabel(value: string | null | undefined) {
     .replace(/_/g, " ")
     .toLowerCase()
     .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function cadVersionLabel(submission: CadSubmission) {
+  return submission.versionName?.trim() || `Version ${submission.versionNumber}`;
+}
+
+function formatCadFileSize(sizeBytes: number | null) {
+  if (!sizeBytes || sizeBytes <= 0) return "";
+  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function CadFileLink({ file }: { file: CadSubmissionFile }) {
+  return (
+    <a
+      href={file.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      download
+      className="group flex min-w-0 items-center gap-2 rounded-md border border-border/60 bg-card px-2.5 py-2 text-xs transition hover:border-primary/50 hover:bg-secondary/30"
+      title={file.fileName}
+    >
+      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-foreground">{file.fileName}</span>
+        <span className="block text-[10px] text-muted-foreground">
+          {formatCadSubmissionFileType(file.cadFileType)}
+          {file.sizeBytes ? ` • ${formatCadFileSize(file.sizeBytes)}` : ""}
+        </span>
+      </span>
+      <Download className="h-3.5 w-3.5 shrink-0 text-primary" />
+    </a>
+  );
 }
 
 function getRecentMonthsList() {
@@ -715,7 +770,17 @@ export default function QuotationAssignedTaskPage() {
                   <Badge variant="secondary">{monthLeads.length} {monthLeads.length === 1 ? "task" : "tasks"}</Badge>
                   <div className="h-px flex-1 bg-border/60" />
                 </div>
-                {monthLeads.map((lead) => (
+                {monthLeads.map((lead) => {
+                  const cadFileUrls = new Set(
+                    (lead.cadSubmissions ?? []).flatMap((submission) =>
+                      submission.files.map((file) => file.url),
+                    ),
+                  );
+                  const otherAttachments = (lead.attachments ?? []).filter(
+                    (attachment) => !cadFileUrls.has(attachment.url),
+                  );
+
+                  return (
               <Card
                 key={lead.id}
                 className={`overflow-hidden shadow-sm transition hover:shadow-md border ${
@@ -783,39 +848,146 @@ export default function QuotationAssignedTaskPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Lead Attachments
-                    </p>
-                    {canShowLeadAttachments(lead) ? (
-                      (lead.attachments?.length ?? 0) > 0 ? (
-                        <div className="flex flex-wrap gap-2">
-                          {(lead.attachments ?? []).map((attachment) => (
-                            <a
-                              key={attachment.id}
-                              href={attachment.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              download
-                              className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-md border border-border/60 bg-card px-3 py-2 text-xs text-foreground transition hover:border-primary/40 hover:bg-secondary/30"
-                              title={attachment.fileName}
-                            >
-                              <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-                              <span className="max-w-[220px] truncate">{attachment.fileName}</span>
-                              <Download className="h-3.5 w-3.5 text-primary" />
-                            </a>
-                          ))}
+                  <div className="space-y-3">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          <PenTool className="h-3.5 w-3.5" />
+                          CAD Files
+                        </p>
+                        {(lead.cadSubmissions?.length ?? 0) > 0 && (
+                          <Badge variant="secondary" className="gap-1 text-[10px]">
+                            <Layers className="h-3 w-3" />
+                            {lead.cadSubmissions?.length} version
+                            {(lead.cadSubmissions?.length ?? 0) === 1 ? "" : "s"}
+                          </Badge>
+                        )}
+                      </div>
+
+                      {(lead.cadSubmissions?.length ?? 0) === 0 ? (
+                        <div className="rounded-md border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                          No CAD versions uploaded yet.
                         </div>
                       ) : (
-                        <div className="rounded-md border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground">
-                          No attachments available for this lead.
+                        <div className="space-y-2">
+                          {(lead.cadSubmissions ?? []).map((submission, index) => {
+                            const isLatest = index === 0;
+                            const versionLabel = cadVersionLabel(submission);
+                            const submittedDate = new Date(
+                              submission.submittedAt || submission.createdAt,
+                            );
+                            const submittedOn = submittedDate.toLocaleDateString("en-GB", {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            });
+
+                            return isLatest ? (
+                              <div
+                                key={submission.id}
+                                className="space-y-2 rounded-lg border-2 border-primary/40 bg-primary/5 p-3"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge className="bg-primary text-primary-foreground">
+                                    Latest
+                                  </Badge>
+                                  <span className="text-sm font-semibold text-foreground">
+                                    {versionLabel}
+                                  </span>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {submittedOn}
+                                    {submission.submittedBy?.fullName
+                                      ? ` • by ${submission.submittedBy.fullName}`
+                                      : ""}
+                                  </span>
+                                </div>
+                                {submission.note ? (
+                                  <p className="whitespace-pre-wrap rounded-md bg-background/70 px-2.5 py-1.5 text-xs text-muted-foreground">
+                                    {submission.note}
+                                  </p>
+                                ) : null}
+                                <div className="grid gap-1.5 sm:grid-cols-2">
+                                  {submission.files.map((file) => (
+                                    <CadFileLink key={file.id} file={file} />
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <details
+                                key={submission.id}
+                                className="group rounded-lg border border-border/70 bg-card/70"
+                              >
+                                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                                  <span className="flex flex-wrap items-center gap-2">
+                                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+                                    <span className="font-semibold text-foreground">
+                                      {versionLabel}
+                                    </span>
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {submittedOn}
+                                      {submission.submittedBy?.fullName
+                                        ? ` • ${submission.submittedBy.fullName}`
+                                        : ""}
+                                    </span>
+                                  </span>
+                                  <span className="text-[10px] font-medium text-muted-foreground">
+                                    {submission.files.length} file
+                                    {submission.files.length === 1 ? "" : "s"}
+                                  </span>
+                                </summary>
+                                <div className="space-y-2 border-t border-border/60 px-3 py-2">
+                                  {submission.note ? (
+                                    <p className="whitespace-pre-wrap rounded-md bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+                                      {submission.note}
+                                    </p>
+                                  ) : null}
+                                  <div className="grid gap-1.5 sm:grid-cols-2">
+                                    {submission.files.map((file) => (
+                                      <CadFileLink key={file.id} file={file} />
+                                    ))}
+                                  </div>
+                                </div>
+                              </details>
+                            );
+                          })}
                         </div>
-                      )
-                    ) : (
-                      <div className="rounded-md border border-dashed border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                        Click Start Work to view and download lead attachments.
-                      </div>
-                    )}
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Other Attachments
+                      </p>
+                      {canShowLeadAttachments(lead) ? (
+                        otherAttachments.length > 0 ? (
+                          <div className="flex flex-wrap gap-2">
+                            {otherAttachments.map((attachment) => (
+                              <a
+                                key={attachment.id}
+                                href={attachment.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                download
+                                className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-md border border-border/60 bg-card px-3 py-2 text-xs text-foreground transition hover:border-primary/40 hover:bg-secondary/30"
+                                title={attachment.fileName}
+                              >
+                                <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                                <span className="max-w-[220px] truncate">{attachment.fileName}</span>
+                                <Download className="h-3.5 w-3.5 text-primary" />
+                              </a>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="rounded-md border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                            No other attachments for this lead.
+                          </div>
+                        )
+                      ) : (
+                        <div className="rounded-md border border-dashed border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                          Click Start Work to view other lead attachments.
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground mt-4 border-t border-border/40 pt-4">
@@ -864,7 +1036,8 @@ export default function QuotationAssignedTaskPage() {
                   </div>
                 </CardContent>
               </Card>
-                ))}
+                  );
+                })}
               </section>
             ))}
           </div>

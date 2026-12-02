@@ -1,9 +1,29 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
-import { LeadAssignmentDepartment, LeadStage, LeadSubStatus } from '@/generated/prisma/client'
+import { LeadAssignmentDepartment, LeadStage, LeadSubStatus, Prisma } from '@/generated/prisma/client'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { calculateLeadQuotationSqftSummary } from '@/lib/quotation-sqft-calculator'
 import { normalizeMonthKey } from '@/lib/quotation-performance'
+
+type SubmissionVersionSource = {
+  id: string
+  versionNumber: number
+  versionName: string | null
+  note: string | null
+  createdAt: Date
+  submittedBy: { id: string; fullName: string } | null
+  files: Array<{
+    id: string
+    fileName: string
+    url: string
+    fileType: string
+    sizeBytes: number | null
+  }>
+  isPostAgreement?: boolean | null
+  grandTotal?: number | null
+  productCount?: number | null
+  changesSummary?: unknown
+}
 
 export async function GET(request: Request) {
   try {
@@ -34,7 +54,7 @@ export async function GET(request: Request) {
       actorDepartments.has('SR_CRM') ||
       actorDepartments.has('PROJECT_COORDINATOR')
 
-    const whereCondition: any = includeHistory
+    const whereCondition: Prisma.LeadWhereInput = includeHistory
       ? {
           OR: [
             {
@@ -86,6 +106,7 @@ export async function GET(request: Request) {
         created_at: true,
         updated_at: true,
         budget: true,
+        agreementType: true,
         assignments: {
           where: {
             department: {
@@ -139,13 +160,19 @@ export async function GET(request: Request) {
           },
         },
         cadWorkSubmissions: {
-          where: { department: LeadAssignmentDepartment.QUOTATION },
+          where: {
+            department: {
+              in: [LeadAssignmentDepartment.JR_ARCHITECT, LeadAssignmentDepartment.QUOTATION],
+            },
+          },
           orderBy: { createdAt: 'desc' },
           select: {
             id: true,
             versionNumber: true,
             versionName: true,
             note: true,
+            department: true,
+            submittedAt: true,
             createdAt: true,
             submittedBy: {
               select: { id: true, fullName: true },
@@ -156,6 +183,7 @@ export async function GET(request: Request) {
                 fileName: true,
                 url: true,
                 fileType: true,
+                cadFileType: true,
                 sizeBytes: true,
               },
             },
@@ -207,7 +235,7 @@ export async function GET(request: Request) {
         (lead.stage as string) === LeadStage.SITE_EXECUTION ||
         (lead.stage as string) === LeadStage.QUALITY_CHECK ||
         (lead.stage as string) === LeadStage.HANDOVER ||
-        Boolean((lead as any).agreementType)
+        Boolean(lead.agreementType)
 
       // Filter drafts edited in monthRange by current user if monthRange is provided
       const userMonthDrafts = lead.quotationDrafts.filter(
@@ -222,6 +250,17 @@ export async function GET(request: Request) {
       const latestDraftUpdate =
         (userMonthDrafts.length > 0 ? userMonthDrafts[0]?.updatedAt : lead.quotationDrafts[0]?.updatedAt) ??
         lead.updated_at
+
+      const quotationCadSubmissions = lead.cadWorkSubmissions.filter(
+        (sub) => sub.department === LeadAssignmentDepartment.QUOTATION,
+      )
+      const cadDrawings = lead.cadWorkSubmissions.filter(
+        (sub) => sub.department === LeadAssignmentDepartment.JR_ARCHITECT,
+      )
+      const quotationVersionSource: SubmissionVersionSource[] =
+        lead.quotationWorkSubmissions.length > 0
+          ? lead.quotationWorkSubmissions
+          : quotationCadSubmissions
 
       return {
         id: lead.id,
@@ -258,11 +297,8 @@ export async function GET(request: Request) {
         canSubmit:
           isPostAgreementStage ||
           lead.subStatus === LeadSubStatus.QUOTATION_WORKING,
-        nextVersionNumber: Math.max(lead.cadWorkSubmissions.length, (lead as any).quotationWorkSubmissions?.length ?? 0) + 1,
-        quotationSubmissions: ((lead as any).quotationWorkSubmissions?.length > 0
-          ? (lead as any).quotationWorkSubmissions
-          : lead.cadWorkSubmissions
-        ).map((sub: any) => ({
+        nextVersionNumber: Math.max(quotationCadSubmissions.length, lead.quotationWorkSubmissions.length) + 1,
+        quotationSubmissions: quotationVersionSource.map((sub) => ({
           id: sub.id,
           versionNumber: sub.versionNumber,
           versionName: sub.versionName,
@@ -273,12 +309,32 @@ export async function GET(request: Request) {
           changesSummary: sub.changesSummary ?? null,
           createdAt: sub.createdAt instanceof Date ? sub.createdAt.toISOString() : sub.createdAt,
           submittedBy: sub.submittedBy ? { id: sub.submittedBy.id, fullName: sub.submittedBy.fullName } : null,
-          files: (sub.files ?? []).map((f: any) => ({
+          files: (sub.files ?? []).map((f) => ({
             id: f.id,
             fileName: f.fileName,
             url: f.url,
             fileType: f.fileType,
             sizeBytes: f.sizeBytes,
+          })),
+        })),
+        cadSubmissions: cadDrawings.map((sub) => ({
+          id: sub.id,
+          versionNumber: sub.versionNumber,
+          versionName: sub.versionName,
+          note: sub.note,
+          submittedAt:
+            sub.submittedAt instanceof Date ? sub.submittedAt.toISOString() : sub.submittedAt,
+          createdAt: sub.createdAt instanceof Date ? sub.createdAt.toISOString() : sub.createdAt,
+          submittedBy: sub.submittedBy
+            ? { id: sub.submittedBy.id, fullName: sub.submittedBy.fullName }
+            : null,
+          files: (sub.files ?? []).map((file) => ({
+            id: file.id,
+            fileName: file.fileName,
+            url: file.url,
+            fileType: file.fileType,
+            cadFileType: file.cadFileType,
+            sizeBytes: file.sizeBytes,
           })),
         })),
       }
