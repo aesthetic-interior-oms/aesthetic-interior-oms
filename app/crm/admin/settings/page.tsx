@@ -31,10 +31,10 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState('users')
 
   return (
-    <main className="min-h-screen bg-background">
+    <main className="min-h-full w-full bg-background">
       {/* Header */}
       <div className="border-b border-border bg-card sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-6 py-6">
+        <div className="w-full px-6 py-6">
           <div>
             <h1 className="text-3xl font-bold text-foreground">Settings</h1>
             <p className="text-sm text-muted-foreground mt-1">Manage users, roles, permissions, and system configuration</p>
@@ -42,7 +42,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="w-full px-6 py-8">
         {/* Vertical Tabs Layout */}
         <Tabs value={activeTab} onValueChange={setActiveTab} orientation="vertical" className="flex flex-col md:flex-row gap-6 w-full items-start">
           <TabsList className="flex flex-col w-full md:w-64 h-auto shrink-0 space-y-1 p-2 bg-card border border-border rounded-xl justify-start items-stretch">

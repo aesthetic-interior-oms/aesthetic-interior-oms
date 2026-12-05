@@ -589,7 +589,7 @@ function DepartmentLeaderboardCard({
                   <th className="py-2.5 px-3 text-right">Site SQFT</th>
                   <th className="py-2.5 px-3 text-center">Reports</th>
                   <th className="py-2.5 px-3 text-center">Attendance</th>
-                  <th className="py-2.5 px-3 text-center">Behaviour</th>
+                  <th className="py-2.5 px-3 text-center">Communication</th>
                   <th className="py-2.5 px-3 text-right font-bold">Total Score</th>
                 </tr>
               </thead>

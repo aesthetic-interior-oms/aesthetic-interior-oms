@@ -284,7 +284,7 @@ export function VisitPerformanceSettings() {
                 Monthly Visit Member Assessments
               </CardTitle>
               <CardDescription className="mt-1 text-sm text-muted-foreground">
-                Give attendance and behaviour marks to visit team members. Scores dynamically calculate
+                Give attendance and communication marks to visit team members. Scores dynamically calculate
                 into the dashboard and performance PDF for the selected month.
               </CardDescription>
             </div>
@@ -321,7 +321,7 @@ export function VisitPerformanceSettings() {
             <div className="flex items-start gap-2.5">
               <Smile className="size-4 text-teal-600 shrink-0 mt-0.5" />
               <div>
-                <span className="font-semibold text-teal-800 dark:text-teal-300">Positive Behaviour (+ Marks):</span>
+                <span className="font-semibold text-teal-800 dark:text-teal-300">Positive Communication (+ Marks):</span>
                 <p className="text-muted-foreground mt-0.5">
                   <strong>Best (+10)</strong>, <strong>Better (+5)</strong>, <strong>Good (+2)</strong> positively boost member performance.
                 </p>
@@ -330,7 +330,7 @@ export function VisitPerformanceSettings() {
             <div className="flex items-start gap-2.5">
               <Frown className="size-4 text-rose-600 shrink-0 mt-0.5" />
               <div>
-                <span className="font-semibold text-rose-800 dark:text-rose-300">Negative Behaviour (- Marks) & Attendance:</span>
+                <span className="font-semibold text-rose-800 dark:text-rose-300">Negative Communication (- Marks) & Attendance:</span>
                 <p className="text-muted-foreground mt-0.5">
                   <strong>Bad (-5)</strong>, <strong>Worse (-10)</strong>, <strong>Worst (-15)</strong> penalize.
                   Attendance starts at 10 marks and deducts <strong>2 marks per absent day</strong>.
@@ -385,7 +385,7 @@ export function VisitPerformanceSettings() {
           <div>
             <CardTitle className="text-base font-semibold">Department Member Scores</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Review field stats, set absent days and assign behaviour tags for {formatMonthLabel(monthKey)}.
+              Review field stats, set absent days and assign communication tags for {formatMonthLabel(monthKey)}.
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
@@ -497,10 +497,10 @@ export function VisitPerformanceSettings() {
                       </div>
                     </div>
 
-                    {/* Behaviour Tag Select */}
+                    {/* Communication Tag Select */}
                     <div className="flex flex-col gap-1.5 sm:w-[190px]">
                       <Label className="text-xs font-medium text-muted-foreground">
-                        Behaviour Rating:
+                        Communication:
                       </Label>
                       <div className="flex items-center gap-2">
                         <select

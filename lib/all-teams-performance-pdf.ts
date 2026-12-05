@@ -301,7 +301,7 @@ export async function generateAllTeamsPerformancePdf({
       'Lead / Support',
       'Total SQFT',
       'Attendance',
-      'Behaviour',
+      'Communication',
       'Score (/100)',
     ]],
     body: activeVisitTeam.length === 0
