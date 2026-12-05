@@ -103,7 +103,16 @@ export default function ElectricianProjectsPage() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-          {(['ALL', 'CONVERSION', 'SITE_EXECUTION', 'QUALITY_CHECK', 'HANDOVER'] as const).map((stage) => (
+          {Array.from(
+            new Set([
+              'ALL',
+              'CONVERSION',
+              'SITE_EXECUTION',
+              'QUALITY_CHECK',
+              'HANDOVER',
+              ...projects.map((p) => p.stage),
+            ]),
+          ).map((stage) => (
             <Button
               key={stage}
               variant={stageFilter === stage ? 'secondary' : 'ghost'}

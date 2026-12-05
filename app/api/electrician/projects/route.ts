@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
+import { LeadAssignmentDepartment, LeadStage } from '@/generated/prisma/client'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * GET /api/electrician/projects
  * Returns active site projects assigned to the logged-in electrician.
- * Admin and Project Coordinator can view all active site projects.
+ * Admin, Project Coordinator, and Electric Engineer can view all active site projects.
  */
 export async function GET() {
   try {
@@ -27,24 +28,92 @@ export async function GET() {
       actorDepartments.has('PROJECT_COORDINATOR') ||
       actorDepartments.has('PROJECT_CORDINATOR') ||
       actorRoles.some((r) => r.toUpperCase().includes('PROJECT_COORDINATOR'))
+    const isElectricEngineer =
+      actorDepartments.has('ELECTRIC_ENGINEER') ||
+      actorDepartments.has('ELECTRICAL_ENGINEER') ||
+      actorRoles.some((r) => r.toUpperCase().includes('ELECTRIC_ENGINEER'))
 
-    const canViewAll = isAdmin || isPc
+    const canViewAll = isAdmin || isPc || isElectricEngineer
+
+    // Match the same ongoing site project criteria used by /api/electric-engineer/projects
+    // so every project an electrician can be assigned to is visible to them.
+    const ongoingCondition = {
+      OR: [
+        { isSiteWorkActive: true },
+        { siteWorkRequests: { some: { status: 'ACCEPTED' as const } } },
+        {
+          stage: {
+            in: [
+              LeadStage.CONVERSION,
+              LeadStage.SITE_EXECUTION,
+              LeadStage.QUALITY_CHECK,
+              LeadStage.HANDOVER,
+            ],
+          },
+        },
+        { siteDeliveryLogs: { some: {} } },
+      ],
+    }
+
+    const agreementFilter = {
+      OR: [
+        { stage: LeadStage.CONVERSION },
+        {
+          stage: {
+            in: [
+              LeadStage.PROJECT_SETUP,
+              LeadStage.MATERIAL_PLANNING,
+              LeadStage.PROCUREMENT,
+              LeadStage.SITE_EXECUTION,
+              LeadStage.QUALITY_CHECK,
+              LeadStage.HANDOVER,
+            ],
+          },
+        },
+        { agreementType: { not: null } },
+        { agreementValue: { gt: 0 } },
+      ],
+    }
 
     const projects = await prisma.lead.findMany({
       where: {
         stage: {
-          in: ['SITE_EXECUTION', 'CONVERSION', 'QUALITY_CHECK', 'HANDOVER'],
+          notIn: [LeadStage.CLOSED, LeadStage.VISIT_CANCELLED],
         },
-        ...(!canViewAll
+        ...(canViewAll
           ? {
-              OR: [
-                { assignments: { some: { userId: authResult.actorUserId } } },
-                { assignedTo: authResult.actorUserId },
-                { primaryOwnerUserId: authResult.actorUserId },
-                { phaseTasks: { some: { assigneeUserId: authResult.actorUserId } } },
-              ],
+              AND: [agreementFilter, ongoingCondition],
             }
-          : {}),
+          : {
+              AND: [
+                {
+                  OR: [
+                    {
+                      assignments: {
+                        some: {
+                          userId: authResult.actorUserId,
+                          department: LeadAssignmentDepartment.ELECTRICIAN,
+                        },
+                      },
+                    },
+                    {
+                      AND: [
+                        agreementFilter,
+                        ongoingCondition,
+                        {
+                          OR: [
+                            { assignments: { some: { userId: authResult.actorUserId } } },
+                            { assignedTo: authResult.actorUserId },
+                            { primaryOwnerUserId: authResult.actorUserId },
+                            { phaseTasks: { some: { assigneeUserId: authResult.actorUserId } } },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            }),
       },
       orderBy: { created_at: 'desc' },
       select: {
