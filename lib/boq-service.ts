@@ -120,16 +120,60 @@ export async function getBoqDashboardStats() {
   }
 }
 
-export async function getBoqAssignedTasks() {
+export type BoqAssignedTaskItem = {
+  id: string
+  name: string
+  phone: string
+  location: string
+  stage: string
+  subStatus: string | null
+  agreementType: string | null
+  accountStatus: string | null
+  canAssign: boolean
+  assigneeName: string
+  boqAssignee: { id: string; fullName: string; email: string } | null
+  boqAssignedAt: string | null
+  quotationStatus: string
+  quotationTotal: number
+  requisitionStatus: string
+  requisitionItemCount: number
+  requisitionId: string | null
+  requisitionCreatedBy: { id: string; fullName: string } | null
+  requisitionUpdatedAt: string | null
+  totalRequisitions: number
+  requisitionBatches: Array<{
+    id: string
+    requisitionNo: string
+    status: string
+    notes: string | null
+    itemCount: number
+  }>
+  updatedAt: string
+}
+
+const BOQ_ASSIGNABLE_SUBSTATUSES = new Set([
+  'QUOTATION_APPROVED',
+  'BOQ_ASSIGNED',
+  'BOQ_WORKING',
+  'BOQ_COMPLETED',
+  'BOQ_CORRECTION',
+])
+
+export async function getBoqAssignedTasksPageData(): Promise<{
+  tasks: BoqAssignedTaskItem[]
+  canAssignBoq: boolean
+  currentUserId: string | null
+}> {
   try {
     const authResult = await requireDatabaseRoles([])
-    if (!authResult.ok) return []
+    if (!authResult.ok) return { tasks: [], canAssignBoq: false, currentUserId: null }
     const currentUserId = authResult.actorUserId
     const actorDepartments = new Set(authResult.actor.userDepartments ?? [])
     const actorRoles = new Set(authResult.actorRoles.map((r) => r.trim().toLowerCase()))
     const isAdmin = actorDepartments.has('ADMIN') || actorRoles.has('admin')
     const isBoqLeader =
       isAdmin ||
+      hasBoqLeaderRole(authResult.actorRoles) ||
       actorRoles.has('boq_team_leader') ||
       actorDepartments.has('boq_team_leader')
 
@@ -197,15 +241,24 @@ export async function getBoqAssignedTasks() {
         materialRequisitions: {
           orderBy: { createdAt: 'desc' },
           include: {
+            createdBy: {
+              select: { id: true, fullName: true },
+            },
             _count: { select: { items: true } },
           },
         },
       },
     })
 
-    return leads.map((lead) => {
+    const tasks: BoqAssignedTaskItem[] = leads.map((lead) => {
       const quotation = lead.quotationDrafts[0] || null
       const requisition = lead.materialRequisitions[0] || null
+      const boqAssignment = lead.assignments[0] || null
+      const canAssign =
+        BOQ_ASSIGNABLE_SUBSTATUSES.has(String(lead.subStatus)) ||
+        lead.stage === 'CONVERSION' ||
+        lead.agreementType !== null ||
+        lead.accountStatus !== null
 
       return {
         id: lead.id,
@@ -213,13 +266,20 @@ export async function getBoqAssignedTasks() {
         phone: lead.phone || 'N/A',
         location: lead.location || 'N/A',
         stage: lead.stage,
+        subStatus: lead.subStatus ?? null,
+        agreementType: lead.agreementType ?? null,
+        accountStatus: lead.accountStatus ?? null,
+        canAssign,
         assigneeName: lead.assignee?.fullName || 'Unassigned',
-        boqAssignee: lead.assignments[0]?.user ?? null,
+        boqAssignee: boqAssignment?.user ?? null,
+        boqAssignedAt: boqAssignment?.createdAt ? boqAssignment.createdAt.toISOString() : null,
         quotationStatus: quotation?.status || 'NO_QUOTATION',
         quotationTotal: quotation?.grandTotal || 0,
         requisitionStatus: requisition?.status || 'NOT_STARTED',
         requisitionItemCount: requisition?._count.items || 0,
         requisitionId: requisition?.id || null,
+        requisitionCreatedBy: requisition?.createdBy ?? null,
+        requisitionUpdatedAt: requisition?.updatedAt ? requisition.updatedAt.toISOString() : null,
         totalRequisitions: lead.materialRequisitions.length,
         requisitionBatches: lead.materialRequisitions.map((r) => ({
           id: r.id,
@@ -228,13 +288,20 @@ export async function getBoqAssignedTasks() {
           notes: r.notes,
           itemCount: r._count.items,
         })),
-        updatedAt: lead.updated_at,
+        updatedAt: lead.updated_at.toISOString(),
       }
     })
+
+    return { tasks, canAssignBoq: isBoqLeader, currentUserId }
   } catch (error) {
     console.error('Error fetching BOQ assigned tasks:', error)
-    return []
+    return { tasks: [], canAssignBoq: false, currentUserId: null }
   }
+}
+
+export async function getBoqAssignedTasks() {
+  const { tasks } = await getBoqAssignedTasksPageData()
+  return tasks
 }
 
 export async function getLeadRequisitionData(
