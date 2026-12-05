@@ -8,8 +8,8 @@ export const dynamic = 'force-dynamic'
 
 /**
  * GET /api/electric-engineer/projects
- * Returns all ongoing site projects visible to the Project Coordinator,
- * along with assigned Electricians and eligible Electrician users for assignment.
+ * Returns all post-agreement projects for Electric Engineer requisitions and assignments,
+ * along with assigned Electric Engineers & Electricians and eligible users for assignment.
  */
 export async function GET() {
   try {
@@ -41,16 +41,6 @@ export async function GET() {
       )
     }
 
-    // Same ongoing site project criteria as Project Coordinator / Site Engineer portal
-    const ongoingCondition = {
-      OR: [
-        { isSiteWorkActive: true },
-        { siteWorkRequests: { some: { status: 'ACCEPTED' as const } } },
-        { stage: { in: [LeadStage.SITE_EXECUTION, LeadStage.QUALITY_CHECK, LeadStage.HANDOVER] } },
-        { siteDeliveryLogs: { some: {} } },
-      ],
-    }
-
     const agreementFilter = {
       stage: {
         notIn: [LeadStage.CLOSED, LeadStage.VISIT_CANCELLED],
@@ -76,12 +66,12 @@ export async function GET() {
 
     const where = {
       ...agreementFilter,
-      ...ongoingCondition,
     }
 
     const electricianAliases = getDepartmentNameAliases('ELECTRICIAN')
+    const electricEngineerAliases = getDepartmentNameAliases('ELECTRIC_ENGINEER')
 
-    const [leads, electriciansList] = await Promise.all([
+    const [leads, electriciansList, electricEngineersList] = await Promise.all([
       prisma.lead.findMany({
         where,
         select: {
@@ -112,6 +102,7 @@ export async function GET() {
             where: {
               department: {
                 in: [
+                  LeadAssignmentDepartment.ELECTRIC_ENGINEER,
                   LeadAssignmentDepartment.ELECTRICIAN,
                   LeadAssignmentDepartment.SITE_ENGINEER,
                   LeadAssignmentDepartment.PROJECT_COORDINATOR,
@@ -177,6 +168,33 @@ export async function GET() {
         },
         orderBy: { fullName: 'asc' },
       }),
+      prisma.user.findMany({
+        where: {
+          isActive: true,
+          userDepartments: {
+            some: {
+              department: {
+                name: {
+                  in: electricEngineerAliases,
+                },
+              },
+            },
+          },
+        },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          phone: true,
+          leadAssignments: {
+            where: {
+              department: LeadAssignmentDepartment.ELECTRIC_ENGINEER,
+            },
+            select: { id: true },
+          },
+        },
+        orderBy: { fullName: 'asc' },
+      }),
     ])
 
     const electricians = electriciansList.map((el) => ({
@@ -187,10 +205,22 @@ export async function GET() {
       activeProjectsCount: el.leadAssignments.length,
     }))
 
+    const electricEngineers = electricEngineersList.map((ee) => ({
+      id: ee.id,
+      fullName: ee.fullName,
+      email: ee.email,
+      phone: ee.phone,
+      activeProjectsCount: ee.leadAssignments.length,
+    }))
+
     let unassignedElectricianCount = 0
+    let unassignedElectricEngineerCount = 0
     let inExecutionCount = 0
 
     const projects = leads.map((lead) => {
+      const assignedElectricEngineers = lead.assignments
+        .filter((a) => a.department === LeadAssignmentDepartment.ELECTRIC_ENGINEER)
+        .map((a) => a.user)
       const assignedElectricians = lead.assignments
         .filter((a) => a.department === LeadAssignmentDepartment.ELECTRICIAN)
         .map((a) => a.user)
@@ -206,6 +236,9 @@ export async function GET() {
 
       if (assignedElectricians.length === 0) {
         unassignedElectricianCount++
+      }
+      if (assignedElectricEngineers.length === 0) {
+        unassignedElectricEngineerCount++
       }
       if (lead.stage === LeadStage.SITE_EXECUTION) {
         inExecutionCount++
@@ -237,6 +270,7 @@ export async function GET() {
         isSiteWorkActive: lead.isSiteWorkActive,
         siteWorkStartedAt: lead.siteWorkStartedAt,
         latestSiteWorkRequest: lead.siteWorkRequests?.[0] ?? null,
+        assignedElectricEngineers,
         assignedElectricians,
         assignedSiteEngineers,
         assignedProjectCoordinator: pcAssignment?.user ?? null,
@@ -258,10 +292,13 @@ export async function GET() {
       data: {
         projects,
         electricians,
+        electricEngineers,
         summary: {
           totalProjects: projects.length,
           unassignedElectricianCount,
           assignedElectricianCount: projects.length - unassignedElectricianCount,
+          unassignedElectricEngineerCount,
+          assignedElectricEngineerCount: projects.length - unassignedElectricEngineerCount,
           inExecutionCount,
         },
       },

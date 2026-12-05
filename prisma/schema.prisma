@@ -1231,6 +1231,7 @@ enum LeadAssignmentDepartment {
   BOQ
   SITE_ENGINEER
   ELECTRICIAN
+  ELECTRIC_ENGINEER
 }
 
 enum LeadStage {

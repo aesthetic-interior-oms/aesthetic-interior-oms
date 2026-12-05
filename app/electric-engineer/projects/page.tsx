@@ -57,6 +57,7 @@ type ProjectSite = {
   created_at: string
   isSiteWorkActive: boolean
   siteWorkStartedAt: string | null
+  assignedElectricEngineers: ElectricianUser[]
   assignedElectricians: ElectricianUser[]
   assignedSiteEngineers: ElectricianUser[]
   assignedProjectCoordinator: { id: string; fullName: string } | null
@@ -76,6 +77,8 @@ type SummaryStats = {
   totalProjects: number
   unassignedElectricianCount: number
   assignedElectricianCount: number
+  unassignedElectricEngineerCount: number
+  assignedElectricEngineerCount: number
   inExecutionCount: number
 }
 
@@ -87,10 +90,13 @@ function formatCurrency(val: number | null | undefined) {
 export default function ElectricEngineerProjectsPage() {
   const [projects, setProjects] = useState<ProjectSite[]>([])
   const [electricians, setElectricians] = useState<ElectricianUser[]>([])
+  const [electricEngineers, setElectricEngineers] = useState<ElectricianUser[]>([])
   const [summary, setSummary] = useState<SummaryStats>({
     totalProjects: 0,
     unassignedElectricianCount: 0,
     assignedElectricianCount: 0,
+    unassignedElectricEngineerCount: 0,
+    assignedElectricEngineerCount: 0,
     inExecutionCount: 0,
   })
   const [loading, setLoading] = useState(true)
@@ -102,6 +108,7 @@ export default function ElectricEngineerProjectsPage() {
   const [assignmentModalOpen, setAssignmentModalOpen] = useState(false)
   const [selectedProject, setSelectedProject] = useState<ProjectSite | null>(null)
   const [selectedElectricianIds, setSelectedElectricianIds] = useState<string[]>([])
+  const [selectedElectricEngineerIds, setSelectedElectricEngineerIds] = useState<string[]>([])
   const [assigning, setAssigning] = useState(false)
   const [removingKey, setRemovingKey] = useState<string | null>(null)
 
@@ -110,10 +117,11 @@ export default function ElectricEngineerProjectsPage() {
       setRefreshing(true)
       const res = await fetch('/api/electric-engineer/projects')
       const json = await res.json()
-      if (!json.success) throw new Error(json.error || 'Failed to load ongoing site projects')
+      if (!json.success) throw new Error(json.error || 'Failed to load post-agreement projects')
 
       setProjects(json.data.projects || [])
       setElectricians(json.data.electricians || [])
+      setElectricEngineers(json.data.electricEngineers || [])
       if (json.data.summary) {
         setSummary(json.data.summary)
       }
@@ -137,6 +145,7 @@ export default function ElectricEngineerProjectsPage() {
         p.name.toLowerCase().includes(q) ||
         (p.location && p.location.toLowerCase().includes(q)) ||
         (p.phone && p.phone.includes(q)) ||
+        p.assignedElectricEngineers.some((e) => e.fullName.toLowerCase().includes(q)) ||
         p.assignedElectricians.some((e) => e.fullName.toLowerCase().includes(q)) ||
         p.assignedSiteEngineers.some((e) => e.fullName.toLowerCase().includes(q))
 
@@ -152,6 +161,7 @@ export default function ElectricEngineerProjectsPage() {
   const handleOpenAssignModal = (project: ProjectSite) => {
     setSelectedProject(project)
     setSelectedElectricianIds(project.assignedElectricians.map((e) => e.id))
+    setSelectedElectricEngineerIds((project.assignedElectricEngineers || []).map((e) => e.id))
     setAssignmentModalOpen(true)
   }
 
@@ -161,25 +171,59 @@ export default function ElectricEngineerProjectsPage() {
     )
   }
 
+  const toggleElectricEngineerSelection = (userId: string) => {
+    setSelectedElectricEngineerIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
+    )
+  }
+
   const handleSaveAssignment = async () => {
     if (!selectedProject) return
     setAssigning(true)
     try {
-      const res = await fetch(`/api/lead/${selectedProject.id}/electricians`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userIds: selectedElectricianIds }),
-      })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error || 'Failed to update Electricians')
+      const [elRes, eeRes] = await Promise.all([
+        fetch(`/api/lead/${selectedProject.id}/electricians`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userIds: selectedElectricianIds }),
+        }),
+        fetch(`/api/lead/${selectedProject.id}/electric-engineers`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userIds: selectedElectricEngineerIds }),
+        }),
+      ])
+      const [elJson, eeJson] = await Promise.all([elRes.json(), eeRes.json()])
+      if (!elJson.success) throw new Error(elJson.error || 'Failed to update Electricians')
+      if (!eeJson.success) throw new Error(eeJson.error || 'Failed to update Electric Engineers')
 
-      toast.success(json.message || 'Electricians updated successfully')
+      toast.success('Electrical team assignments updated successfully')
       setAssignmentModalOpen(false)
       await fetchProjects()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to update Electricians')
+      toast.error(error instanceof Error ? error.message : 'Failed to update assignments')
     } finally {
       setAssigning(false)
+    }
+  }
+
+  const handleRemoveElectricEngineer = async (projectId: string, engineer: ElectricianUser) => {
+    const key = `ee:${projectId}:${engineer.id}`
+    setRemovingKey(key)
+    try {
+      const res = await fetch(
+        `/api/lead/${projectId}/electric-engineers?userId=${encodeURIComponent(engineer.id)}`,
+        { method: 'DELETE' },
+      )
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error || 'Failed to remove Electric Engineer')
+
+      toast.success(`Removed ${engineer.fullName} from project`)
+      await fetchProjects()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to remove Electric Engineer')
+    } finally {
+      setRemovingKey(null)
     }
   }
 
@@ -495,6 +539,50 @@ export default function ElectricEngineerProjectsPage() {
                           </span>
                         </div>
                       )}
+
+                      {/* ── Assigned Electric Engineers ── */}
+                      <div className="pt-2 border-t border-border/40 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                            <Zap className="w-3.5 h-3.5 text-amber-500" />
+                            Assigned Electric Engineers
+                          </span>
+                        </div>
+                        {(p.assignedElectricEngineers || []).length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {p.assignedElectricEngineers.map((ee) => {
+                              const isRemoving = removingKey === `ee:${p.id}:${ee.id}`
+                              return (
+                                <Badge
+                                  key={ee.id}
+                                  variant="secondary"
+                                  className="text-[11px] py-0.5 pl-2 pr-1 bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 font-medium border border-amber-300/70 dark:border-amber-800 flex items-center gap-1"
+                                >
+                                  <UserCheck className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                                  <span>{ee.fullName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveElectricEngineer(p.id, ee)}
+                                    disabled={isRemoving}
+                                    title={`Remove ${ee.fullName}`}
+                                    className="ml-0.5 rounded-full p-0.5 hover:bg-amber-200/80 dark:hover:bg-amber-800/80 text-amber-800 dark:text-amber-300 transition"
+                                  >
+                                    {isRemoving ? (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    ) : (
+                                      <X className="w-2.5 h-2.5" />
+                                    )}
+                                  </button>
+                                </Badge>
+                              )
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-muted-foreground italic">
+                            No electric engineer assigned yet
+                          </p>
+                        )}
+                      </div>
                     </div>
 
                     {/* ── Site Engineers & Site Activity Summary ── */}
@@ -564,18 +652,70 @@ export default function ElectricEngineerProjectsPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <Users className="w-5 h-5 text-yellow-500" />
-              Manage Electricians
+              Manage Electrical Team
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Assign or remove Electricians for{' '}
+              Assign or remove Electric Engineers and Electricians for{' '}
               <strong className="text-foreground">{selectedProject?.name}</strong>.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
-            <div className="text-xs text-muted-foreground">
-              Select all Electricians who should work on and see this project:
+          <div className="space-y-4 py-2 max-h-[65vh] overflow-y-auto pr-1">
+            {/* Electric Engineers section */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-amber-500" />
+                Electric Engineers
+              </div>
+              {electricEngineers.length === 0 ? (
+                <div className="p-3 text-center text-xs text-muted-foreground border rounded-lg">
+                  No active users found in the ELECTRIC_ENGINEER department.
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-40 overflow-y-auto border rounded-lg p-2 divide-y">
+                  {electricEngineers.map((ee) => {
+                    const isSelected = selectedElectricEngineerIds.includes(ee.id)
+                    return (
+                      <div
+                        key={ee.id}
+                        onClick={() => toggleElectricEngineerSelection(ee.id)}
+                        className={`flex items-center justify-between p-2 rounded cursor-pointer transition text-xs ${
+                          isSelected
+                            ? 'bg-amber-50/90 dark:bg-amber-950/40'
+                            : 'hover:bg-muted/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <div
+                            className={`w-4 h-4 rounded border flex items-center justify-center transition ${
+                              isSelected
+                                ? 'bg-amber-500 border-amber-500 text-black'
+                                : 'border-input'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3" />}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-foreground">{ee.fullName}</div>
+                            <div className="text-[11px] text-muted-foreground">{ee.email}</div>
+                          </div>
+                        </div>
+                        <Badge variant="outline" className="text-[10px]">
+                          {ee.activeProjectsCount ? `${ee.activeProjectsCount} sites` : 'Available'}
+                        </Badge>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
+
+            {/* Electricians section */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-yellow-500" />
+                Electricians
+              </div>
 
             {electricians.length === 0 ? (
               <div className="p-4 text-center text-xs text-muted-foreground border rounded-lg">
@@ -624,6 +764,7 @@ export default function ElectricEngineerProjectsPage() {
                 Notice: Saving with 0 electricians will unassign all electricians from this project.
               </p>
             )}
+            </div>
           </div>
 
           <DialogFooter className="flex sm:justify-between items-center gap-2">

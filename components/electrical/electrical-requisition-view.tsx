@@ -44,6 +44,7 @@ type Project = {
   location: string | null
   phone: string | null
   stage: string
+  assignedElectricEngineers?: { id: string; fullName: string }[]
 }
 
 interface ElectricalItemRow {
@@ -345,6 +346,15 @@ function ElectricalRequisitionForm({
                   <div className="flex items-center gap-1.5 text-muted-foreground font-mono">
                     <Phone className="w-3.5 h-3.5 shrink-0" />
                     <span>{selectedProject.phone}</span>
+                  </div>
+                )}
+                {selectedProject.assignedElectricEngineers && selectedProject.assignedElectricEngineers.length > 0 && (
+                  <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 pt-0.5">
+                    <Zap className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Electric Engineer:{' '}
+                      {selectedProject.assignedElectricEngineers.map((e) => e.fullName).join(', ')}
+                    </span>
                   </div>
                 )}
               </div>

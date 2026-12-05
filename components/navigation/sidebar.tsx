@@ -30,6 +30,7 @@ import {
   Smartphone,
   Activity,
   Monitor,
+  HardHat,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/components/theme-provider'
@@ -345,6 +346,18 @@ const navigationGroups: Record<string, NavGroup[]> = {
           icon: FolderKanban,
           label: 'Project List',
           href: '/procurement/projects',
+        },
+      ],
+    },
+    {
+      id: 'admin-production',
+      label: 'Production',
+      defaultOpen: false,
+      items: [
+        {
+          icon: HardHat,
+          label: 'Site Work List',
+          href: '/crm/admin/site-work-list',
         },
       ],
     },
