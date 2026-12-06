@@ -53,8 +53,31 @@ export async function GET(request: Request) {
       actorDepartments.has('ADMIN') ||
       actorDepartments.has('SR_CRM') ||
       actorDepartments.has('PROJECT_COORDINATOR')
+    const includeAll = searchParams.get('all') === '1' && isAdminOrSrCrm
 
-    const whereCondition: Prisma.LeadWhereInput = includeHistory
+    const whereCondition: Prisma.LeadWhereInput = includeAll
+      ? {
+          OR: [
+            {
+              assignments: {
+                some: {
+                  department: LeadAssignmentDepartment.QUOTATION,
+                },
+              },
+            },
+            {
+              quotationDrafts: {
+                some: {},
+              },
+            },
+            {
+              quotationWorkSubmissions: {
+                some: {},
+              },
+            },
+          ],
+        }
+      : includeHistory
       ? {
           OR: [
             {
@@ -237,10 +260,12 @@ export async function GET(request: Request) {
         (lead.stage as string) === LeadStage.HANDOVER ||
         Boolean(lead.agreementType)
 
-      // Filter drafts edited in monthRange by current user if monthRange is provided
-      const userMonthDrafts = lead.quotationDrafts.filter(
-        (d) => d.createdById === authResult.actorUserId || d.updatedById === authResult.actorUserId,
-      )
+      // Filter drafts edited by current user unless admin requested all
+      const userMonthDrafts = includeAll
+        ? lead.quotationDrafts
+        : lead.quotationDrafts.filter(
+            (d) => d.createdById === authResult.actorUserId || d.updatedById === authResult.actorUserId,
+          )
 
       const sqftSummary = calculateLeadQuotationSqftSummary(
         userMonthDrafts.length > 0 ? userMonthDrafts : lead.quotationDrafts,

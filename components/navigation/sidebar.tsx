@@ -293,6 +293,11 @@ const navigationGroups: Record<string, NavGroup[]> = {
           label: 'Quotation Dashboard',
           href: '/quotation-team/dashboard',
         },
+        {
+          icon: FileText,
+          label: 'Quotation Files',
+          href: '/crm/admin/quotation-files',
+        },
       ],
     },
     {
