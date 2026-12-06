@@ -50,7 +50,8 @@ export default async function QuotationTeamLayout({
   )
 
   if (user.userDepartments.length > 0) {
-    return <MainLayout role="Quotation Team">{children}</MainLayout>
+    const layoutRole = departmentNames.has('ADMIN') ? 'Admin' : 'Quotation Team'
+    return <MainLayout role={layoutRole}>{children}</MainLayout>
   }
 
   redirect('/onboarding')
