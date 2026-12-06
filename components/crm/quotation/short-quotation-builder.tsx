@@ -12,6 +12,7 @@ import {
   CopyCheck,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   GripVertical,
   History,
   Loader2,
@@ -19,6 +20,7 @@ import {
   Save,
   SaveAll,
   Trash2,
+  Upload,
 } from 'lucide-react'
 import { toast } from '@/components/ui/sonner'
 import { Badge } from '@/components/ui/badge'
@@ -46,6 +48,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { searchShortQuotationNames } from '@/lib/short-quotation-names'
+import {
+  parseShortQuotationFile,
+  type ParsedShortQuotationResult,
+} from '@/lib/short-quotation-importer'
 import { ShortQuotationDocument } from '@/components/crm/quotation/pdf/ShortQuotationDocument'
 import { downloadPdfFromDocument } from '@/components/crm/quotation/pdf/pdf-download'
 import { buildDefaultShortQuotationContent, DEFAULT_SHORT_TERMS } from '@/lib/short-quotation-default'
@@ -241,6 +247,89 @@ export function ShortQuotationBuilder({
   const [savingVersion, setSavingVersion] = useState(false)
   const [deletingVersionKey, setDeletingVersionKey] = useState<string | null>(null)
   const skipNextAutoLoadRef = useRef(false)
+
+  // "Import Excel / CSV" dialog
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [importFileName, setImportFileName] = useState<string | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [parsedImport, setParsedImport] = useState<ParsedShortQuotationResult | null>(null)
+  const [importMode, setImportMode] = useState<'replace' | 'append'>('replace')
+  const [importingFile, setImportingFile] = useState(false)
+
+  const handleImportFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setImportingFile(true)
+    setImportError(null)
+    setImportFileName(file.name)
+    try {
+      const buffer = await file.arrayBuffer()
+      const parsed = parseShortQuotationFile(buffer)
+      if (parsed.stats.itemCount === 0) {
+        throw new Error('No quotation items were found in this file.')
+      }
+      setParsedImport(parsed)
+    } catch (error) {
+      setParsedImport(null)
+      setImportError(
+        error instanceof Error ? error.message : 'Failed to parse the uploaded file.',
+      )
+    } finally {
+      setImportingFile(false)
+      event.target.value = ''
+    }
+  }
+
+  const handleApplyImport = () => {
+    if (!parsedImport) return
+    setContent((prev) => {
+      const base =
+        prev ??
+        buildDefaultShortQuotationContent({
+          clientName: leadName,
+          clientAddress: leadLocation,
+          packageTier: selectedPackageTier,
+        })
+
+      if (importMode === 'append') {
+        const baseFloorOrder = base.floors.length
+        const appendedFloors = parsedImport.floors.map((f, idx) => ({
+          ...f,
+          sortOrder: baseFloorOrder + idx,
+        }))
+        return normalizeShortQuotationContent({
+          ...base,
+          floors: [...base.floors, ...appendedFloors],
+          rooms: [...base.rooms, ...parsedImport.rooms],
+          footerNotes:
+            parsedImport.footerNotes.length > 0
+              ? [...base.footerNotes, ...parsedImport.footerNotes]
+              : base.footerNotes,
+        })
+      }
+
+      return normalizeShortQuotationContent({
+        ...base,
+        packageTier: parsedImport.packageTier ?? base.packageTier,
+        quotationDate: parsedImport.quotationDate ?? base.quotationDate,
+        clientName: parsedImport.clientName ?? base.clientName,
+        clientAddress: parsedImport.clientAddress ?? base.clientAddress,
+        subject: parsedImport.subject ?? base.subject,
+        introLetter: parsedImport.introLetter ?? base.introLetter,
+        floors: parsedImport.floors,
+        rooms: parsedImport.rooms,
+        footerNotes:
+          parsedImport.footerNotes.length > 0 ? parsedImport.footerNotes : base.footerNotes,
+      })
+    })
+    toast.success(
+      `Imported ${parsedImport.stats.floorCount} floor(s), ${parsedImport.stats.roomCount} room(s), and ${parsedImport.stats.itemCount} item(s). Remember to save!`,
+    )
+    setImportDialogOpen(false)
+    setParsedImport(null)
+    setImportFileName(null)
+    setImportError(null)
+  }
 
 
   const { clipboard } = useQuotationClipboard()
@@ -1684,6 +1773,23 @@ export function ShortQuotationBuilder({
               </Button>
             ) : null}
 
+            {canEdit ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setImportError(null)
+                  setParsedImport(null)
+                  setImportFileName(null)
+                  setImportDialogOpen(true)
+                }}
+                title="Import floors, rooms, and items from an Excel (.xlsx/.xls) or CSV file"
+              >
+                <Upload className="mr-2 h-4 w-4" />
+                Import Excel / CSV
+              </Button>
+            ) : null}
+
             <Button type="button" variant="secondary" onClick={openLivePreviewTab}>
               <ExternalLink className="mr-2 h-4 w-4" />
               Live Preview
@@ -1957,6 +2063,149 @@ export function ShortQuotationBuilder({
         onPickCatalogItem={handlePickCatalogItem}
         onPickBundle={handlePickBundle}
       />
+
+      {/* ── Dialog: Import Excel / CSV ── */}
+      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileSpreadsheet className="h-5 w-5 text-primary" />
+              Import Short Quotation (Excel / CSV)
+            </DialogTitle>
+            <DialogDescription>
+              Upload an Excel (.xlsx, .xls) or CSV file with columns SL, NAME, QTY SFT, UNIT PRICE, TOTAL. Floors, rooms/areas, and products will be detected automatically.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-sm">
+            <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border p-4 bg-muted/20">
+              <label htmlFor="short-quotation-import-input" className="text-xs font-semibold">
+                Select Excel or CSV File
+              </label>
+              <Input
+                id="short-quotation-import-input"
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                disabled={importingFile}
+                onChange={(e) => void handleImportFileChange(e)}
+                className="cursor-pointer bg-background"
+              />
+              {importFileName ? (
+                <p className="text-xs text-muted-foreground">
+                  Selected: <span className="font-medium text-foreground">{importFileName}</span>
+                </p>
+              ) : null}
+            </div>
+
+            {importingFile ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Parsing file...
+              </div>
+            ) : null}
+
+            {importError ? (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                {importError}
+              </div>
+            ) : null}
+
+            {parsedImport ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary">{parsedImport.stats.floorCount} Floors</Badge>
+                  <Badge variant="secondary">{parsedImport.stats.roomCount} Rooms</Badge>
+                  <Badge variant="secondary">{parsedImport.stats.itemCount} Products</Badge>
+                  <Badge variant="outline">
+                    Parsed Total: ৳ {formatAmount(parsedImport.stats.computedTotal)}
+                  </Badge>
+                  {parsedImport.stats.fileGrandTotal !== null ? (
+                    <Badge
+                      variant={
+                        Math.abs(parsedImport.stats.computedTotal - parsedImport.stats.fileGrandTotal) <= 5
+                          ? 'default'
+                          : 'destructive'
+                      }
+                    >
+                      File Grand Total: ৳ {formatAmount(parsedImport.stats.fileGrandTotal)}
+                    </Badge>
+                  ) : null}
+                </div>
+
+                {(parsedImport.clientName || parsedImport.packageTier || parsedImport.quotationDate) ? (
+                  <div className="rounded-md border bg-muted/20 p-2.5 text-xs space-y-0.5">
+                    {parsedImport.clientName ? (
+                      <p><span className="font-semibold">Client:</span> {parsedImport.clientName}</p>
+                    ) : null}
+                    {parsedImport.clientAddress ? (
+                      <p><span className="font-semibold">Address:</span> {parsedImport.clientAddress}</p>
+                    ) : null}
+                    {parsedImport.quotationDate ? (
+                      <p><span className="font-semibold">Date:</span> {parsedImport.quotationDate}</p>
+                    ) : null}
+                    {parsedImport.packageTier ? (
+                      <p><span className="font-semibold">Package:</span> {parsedImport.packageTier}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="max-h-56 overflow-y-auto rounded-md border p-3 space-y-2 text-xs">
+                  {parsedImport.floors.map((floor) => {
+                    const floorRooms = parsedImport.rooms.filter((r) => r.floorId === floor.id)
+                    return (
+                      <div key={floor.id} className="space-y-1">
+                        <p className="font-bold text-primary">{floor.name}</p>
+                        <div className="pl-3 space-y-1">
+                          {floorRooms.map((room) => (
+                            <div key={room.id} className="flex items-center justify-between text-muted-foreground">
+                              <span className="font-medium text-foreground">{room.name}</span>
+                              <span>{room.lines.length} item(s)</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="flex items-center gap-4 text-xs pt-1">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="short-import-mode"
+                      checked={importMode === 'replace'}
+                      onChange={() => setImportMode('replace')}
+                    />
+                    <span>Replace current quotation</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="short-import-mode"
+                      checked={importMode === 'append'}
+                      onChange={() => setImportMode('append')}
+                    />
+                    <span>Append floors &amp; rooms to current quotation</span>
+                  </label>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setImportDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={!parsedImport}
+              onClick={handleApplyImport}
+            >
+              Apply to Short Quotation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Dialog: Save As Version ── */}
       <Dialog open={saveAsDialogOpen} onOpenChange={setSaveAsDialogOpen}>
