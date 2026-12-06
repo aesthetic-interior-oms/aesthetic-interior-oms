@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { NotificationType } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { canVerifyConveyance, getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
+import { parseConveyanceBills, takaAmountInWords } from '@/lib/conveyance-bills'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
 
@@ -9,12 +10,70 @@ export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const actor = await getConveyanceActor()
+  const actor = await getConveyanceActor(request)
   if (!actor) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
-  if (!canVerifyConveyance(actor)) return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+
   const { id } = await context.params
   const body = await request.json().catch(() => null)
   const status = body?.status
+
+  // Owner edit flow (when status is not being changed)
+  if (status === undefined) {
+    const current = await prisma.conveyanceRequest.findUnique({ where: { id } })
+    if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
+
+    const departments = actor.userDepartments.map((r) => normalizeDepartmentName(r.department.name))
+    const isAdmin = departments.includes('ADMIN')
+    if (current.requesterId !== actor.id && !isAdmin) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+    }
+
+    if (current.status !== 'PENDING') {
+      return NextResponse.json(
+        { success: false, error: 'Approved, paid, or reviewed conveyance requests cannot be edited.' },
+        { status: 409 },
+      )
+    }
+
+    const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : ''
+    const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : ''
+    const parsed = parseConveyanceBills(body?.bills)
+    if (!clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsed) {
+      return NextResponse.json(
+        { success: false, error: 'Enter the project name and client name, then complete every bill row with valid details and amount.' },
+        { status: 400 },
+      )
+    }
+
+    const updated = await prisma.conveyanceRequest.update({
+      where: { id },
+      data: {
+        clientName,
+        clientLocation,
+        amount: parsed.total,
+        bills: {
+          deleteMany: {},
+          create: parsed.bills.map((bill) => ({
+            date: new Date(`${bill.date}T00:00:00.000Z`),
+            from: bill.from,
+            to: bill.to,
+            mode: bill.mode,
+            purpose: bill.purpose,
+            amount: bill.amount,
+          })),
+        },
+      },
+      include: { bills: { orderBy: { date: 'asc' } } },
+    })
+
+    return NextResponse.json({
+      success: true,
+      request: { ...updated, amountInWords: takaAmountInWords(parsed.total) },
+    })
+  }
+
+  // Verifier review flow (APPROVED / REJECTED / PAID)
+  if (!canVerifyConveyance(actor)) return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
   const note = typeof body?.accountsNote === 'string' ? body.accountsNote.trim().slice(0, 500) : null
   if (!['APPROVED', 'REJECTED', 'PAID'].includes(status)) return NextResponse.json({ success: false, error: 'Invalid status.' }, { status: 400 })
 
@@ -125,4 +184,29 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     if (typeof error === 'object' && error && 'code' in error && error.code === 'P2002') return NextResponse.json({ success: false, error: 'That voucher number is already in use.' }, { status: 409 })
     throw error
   }
+}
+
+export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const actor = await getConveyanceActor(request)
+  if (!actor) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+
+  const { id } = await context.params
+  const current = await prisma.conveyanceRequest.findUnique({ where: { id } })
+  if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
+
+  const departments = actor.userDepartments.map((r) => normalizeDepartmentName(r.department.name))
+  const isAdmin = departments.includes('ADMIN')
+  if (current.requesterId !== actor.id && !isAdmin) {
+    return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+  }
+
+  if (current.status !== 'PENDING') {
+    return NextResponse.json(
+      { success: false, error: 'Approved, paid, or reviewed conveyance requests cannot be deleted.' },
+      { status: 409 },
+    )
+  }
+
+  await prisma.conveyanceRequest.delete({ where: { id } })
+  return NextResponse.json({ success: true })
 }
