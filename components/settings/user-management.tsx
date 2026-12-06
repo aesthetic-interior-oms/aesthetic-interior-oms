@@ -15,7 +15,22 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { Building2, Mail, Power, RefreshCw, Search, Trash2, UserCheck, UserX, Users2, AlertTriangle } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  Building2,
+  GripVertical,
+  Mail,
+  Pencil,
+  Power,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+  UserCheck,
+  Users2,
+  UserX,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { VISIT_TEAM_CO_LEADER_ROLE, VISIT_TEAM_LEADER_ROLE } from '@/lib/visit-team-roles'
 import { JR_ARCHITECT_CO_LEADER_ROLE, JR_ARCHITECT_LEADER_ROLE } from '@/lib/jr-architecture-roles'
@@ -128,6 +143,35 @@ export function UserManagement() {
   const [deletingDept, setDeletingDept] = useState(false)
   const [deleteDeptError, setDeleteDeptError] = useState<string | null>(null)
 
+  // Rename user state
+  const [editNameUser, setEditNameUser] = useState<UserApiItem | null>(null)
+  const [editNameValue, setEditNameValue] = useState('')
+  const [savingName, setSavingName] = useState(false)
+
+  // Drag-and-drop & 2-step department transfer state
+  const [draggedUser, setDraggedUser] = useState<{
+    user: UserApiItem
+    sourceDeptKey: string
+    sourceDeptName: string
+  } | null>(null)
+  const [dragOverDeptKey, setDragOverDeptKey] = useState<string | null>(null)
+  const [movePickerTarget, setMovePickerTarget] = useState<{
+    user: UserApiItem
+    fromDeptKey: string
+    fromDeptName: string
+  } | null>(null)
+  const [movePickerDeptKey, setMovePickerDeptKey] = useState('')
+  const [moveDeptTarget, setMoveDeptTarget] = useState<{
+    user: UserApiItem
+    fromDeptKey: string
+    fromDeptName: string
+    toDeptKey: string
+    toDeptName: string
+  } | null>(null)
+  const [moveStep, setMoveStep] = useState<1 | 2>(1)
+  const [moveConfirmText, setMoveConfirmText] = useState('')
+  const [movingUser, setMovingUser] = useState(false)
+
   const deleteDepartmentAndUsers = async () => {
     if (!deleteDeptTarget || confirmDeptName.trim() !== deleteDeptTarget.name.trim()) return
     setDeletingDept(true)
@@ -150,6 +194,79 @@ export function UserManagement() {
       toast.error(message)
     } finally {
       setDeletingDept(false)
+    }
+  }
+
+  const handleSaveUserName = async () => {
+    if (!editNameUser) return
+    const trimmed = editNameValue.trim()
+    if (!trimmed) {
+      toast.error('Name cannot be empty.')
+      return
+    }
+    setSavingName(true)
+    try {
+      const res = await fetch(`/api/user/${editNameUser.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: trimmed }),
+      })
+      const payload = (await res.json()) as { error?: string }
+      if (!res.ok) {
+        throw new Error(payload.error || 'Failed to update user name')
+      }
+      toast.success(`Updated user name to "${trimmed}".`)
+      setEditNameUser(null)
+      setEditNameValue('')
+      await loadData()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update user name')
+    } finally {
+      setSavingName(false)
+    }
+  }
+
+  const openMoveConfirmation = (
+    user: UserApiItem,
+    fromDeptKey: string,
+    fromDeptName: string,
+    toDeptKey: string,
+    toDeptName: string,
+  ) => {
+    if (fromDeptKey === toDeptKey) return
+    setMoveDeptTarget({ user, fromDeptKey, fromDeptName, toDeptKey, toDeptName })
+    setMoveStep(1)
+    setMoveConfirmText('')
+  }
+
+  const handleConfirmDepartmentMove = async () => {
+    if (!moveDeptTarget) return
+    if (moveStep !== 2 || moveConfirmText.trim() !== moveDeptTarget.toDeptName.trim()) return
+    setMovingUser(true)
+    try {
+      const res = await fetch(`/api/user/${moveDeptTarget.user.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          departmentNames: [moveDeptTarget.toDeptName],
+          roleNames: [],
+        }),
+      })
+      const payload = (await res.json()) as { error?: string }
+      if (!res.ok) {
+        throw new Error(payload.error || 'Failed to move user to new department')
+      }
+      toast.success(
+        `${moveDeptTarget.user.fullName} moved from ${moveDeptTarget.fromDeptName} to ${moveDeptTarget.toDeptName}.`,
+      )
+      setMoveDeptTarget(null)
+      setMoveStep(1)
+      setMoveConfirmText('')
+      await loadData()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to move user to new department')
+    } finally {
+      setMovingUser(false)
     }
   }
 
@@ -777,8 +894,44 @@ export function UserManagement() {
       </Card>
 
       <div className="grid gap-4">
-        {departmentSections.map((section) => (
-          <Card key={section.key} className="border-border">
+        {departmentSections.map((section) => {
+          const isDropTarget =
+            Boolean(draggedUser) &&
+            draggedUser?.sourceDeptKey !== section.key &&
+            dragOverDeptKey === section.key
+
+          return (
+          <Card
+            key={section.key}
+            className={`border-border transition-all ${
+              isDropTarget
+                ? 'ring-2 ring-primary border-primary bg-primary/5 shadow-md'
+                : draggedUser && draggedUser.sourceDeptKey !== section.key
+                  ? 'border-dashed border-primary/40'
+                  : ''
+            }`}
+            onDragOver={(e) => {
+              if (!draggedUser || draggedUser.sourceDeptKey === section.key) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'move'
+              if (dragOverDeptKey !== section.key) {
+                setDragOverDeptKey(section.key)
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDragOverDeptKey((prev) => (prev === section.key ? null : prev))
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragOverDeptKey(null)
+              if (!draggedUser || draggedUser.sourceDeptKey === section.key) return
+              const { user, sourceDeptKey, sourceDeptName } = draggedUser
+              setDraggedUser(null)
+              openMoveConfirmation(user, sourceDeptKey, sourceDeptName, section.key, section.name)
+            }}
+          >
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -787,7 +940,11 @@ export function UserManagement() {
                   </div>
                   <div>
                     <CardTitle className="text-base">{section.name}</CardTitle>
-                    <CardDescription>Department user roster</CardDescription>
+                    <CardDescription>
+                      {isDropTarget
+                        ? `Drop here to move ${draggedUser?.user.fullName} to ${section.name}`
+                        : 'Department user roster — drag any user card to another department to transfer'}
+                    </CardDescription>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -811,6 +968,12 @@ export function UserManagement() {
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
+              {isDropTarget && (
+                <div className="rounded-lg border-2 border-dashed border-primary bg-primary/10 px-4 py-3 text-center text-xs font-semibold text-primary">
+                  Release to transfer {draggedUser?.user.fullName} from {draggedUser?.sourceDeptName} to {section.name}
+                </div>
+              )}
+
               {section.users.length === 0 && (
                 <div className="rounded-lg border border-dashed border-border bg-muted/30 px-4 py-6 text-center text-sm text-muted-foreground">
                   No users found in this department.
@@ -822,18 +985,55 @@ export function UserManagement() {
                 const currentLeadershipRole = leadershipConfig
                   ? getDepartmentLeadershipRole(user, leadershipConfig)
                   : null
+                const isBeingDragged =
+                  draggedUser?.user.id === user.id && draggedUser?.sourceDeptKey === section.key
 
                 return (
                   <div
                     key={`${section.key}-${user.id}`}
-                    className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 md:flex-row md:items-center md:justify-between"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', user.id)
+                      setDraggedUser({
+                        user,
+                        sourceDeptKey: section.key,
+                        sourceDeptName: section.name,
+                      })
+                    }}
+                    onDragEnd={() => {
+                      setDraggedUser(null)
+                      setDragOverDeptKey(null)
+                    }}
+                    className={`flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 md:flex-row md:items-center md:justify-between transition-opacity ${
+                      isBeingDragged ? 'opacity-50 ring-1 ring-primary' : 'hover:border-primary/40'
+                    }`}
                   >
                   <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary text-sm font-semibold">
+                    <div
+                      className="mt-2 cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground shrink-0"
+                      title="Drag to move to another department"
+                    >
+                      <GripVertical className="h-4 w-4" />
+                    </div>
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary text-sm font-semibold shrink-0">
                       {getInitials(user.fullName)}
                     </div>
                     <div>
-                      <p className="font-medium text-foreground">{user.fullName}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-medium text-foreground">{user.fullName}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditNameUser(user)
+                            setEditNameValue(user.fullName)
+                          }}
+                          className="inline-flex items-center justify-center rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                          title="Edit user name"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                       <p className="flex items-center gap-1 text-sm text-muted-foreground">
                         <Mail className="h-3.5 w-3.5" />
                         {user.email}
@@ -846,7 +1046,7 @@ export function UserManagement() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {leadershipConfig ? (
                       <>
                         <Badge variant="outline">
@@ -884,6 +1084,23 @@ export function UserManagement() {
                       size="sm"
                       variant="outline"
                       className="gap-1"
+                      onClick={() => {
+                        setMovePickerTarget({
+                          user,
+                          fromDeptKey: section.key,
+                          fromDeptName: section.name,
+                        })
+                        setMovePickerDeptKey('')
+                      }}
+                      title="Move to another department"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                      Move
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1"
                       disabled={Boolean(togglingIds[user.id])}
                       onClick={() => void toggleUserStatus(user)}
                     >
@@ -906,7 +1123,8 @@ export function UserManagement() {
               })}
             </CardContent>
           </Card>
-        ))}
+          )
+        })}
       </div>
 
       {departmentSections.length === 0 && (
@@ -1033,6 +1251,283 @@ export function UserManagement() {
             >
               {deletingDept ? 'Removing...' : 'Delete Department & Users'}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit / Rename User Dialog */}
+      <Dialog
+        open={Boolean(editNameUser)}
+        onOpenChange={(open) => {
+          if (!open && !savingName) {
+            setEditNameUser(null)
+            setEditNameValue('')
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-primary" />
+              Rename User
+            </DialogTitle>
+            <DialogDescription>
+              Update the display name for <span className="font-medium text-foreground">{editNameUser?.email}</span>.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="edit-user-full-name" className="text-xs font-medium">
+              Full Name
+            </Label>
+            <Input
+              id="edit-user-full-name"
+              value={editNameValue}
+              onChange={(e) => setEditNameValue(e.target.value)}
+              placeholder="Enter full name"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && editNameValue.trim() && !savingName) {
+                  void handleSaveUserName()
+                }
+              }}
+              autoFocus
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setEditNameUser(null)
+                setEditNameValue('')
+              }}
+              disabled={savingName}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void handleSaveUserName()}
+              disabled={!editNameValue.trim() || savingName}
+            >
+              {savingName ? 'Saving...' : 'Save Name'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Move Department Picker Dialog (non-drag alternative) */}
+      <Dialog
+        open={Boolean(movePickerTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMovePickerTarget(null)
+            setMovePickerDeptKey('')
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ArrowRightLeft className="h-4 w-4 text-primary" />
+              Move User to Another Department
+            </DialogTitle>
+            <DialogDescription>
+              Select the new department for{' '}
+              <span className="font-semibold text-foreground">{movePickerTarget?.user.fullName}</span>{' '}
+              (currently in <span className="font-semibold">{movePickerTarget?.fromDeptName}</span>).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label className="text-xs font-medium">Target Department</Label>
+            <Select value={movePickerDeptKey} onValueChange={setMovePickerDeptKey}>
+              <SelectTrigger>
+                <SelectValue placeholder="Choose target department" />
+              </SelectTrigger>
+              <SelectContent>
+                {departments
+                  .filter((dept) => dept.key !== movePickerTarget?.fromDeptKey)
+                  .map((dept) => (
+                    <SelectItem key={dept.key} value={dept.key}>
+                      {dept.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setMovePickerTarget(null)
+                setMovePickerDeptKey('')
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!movePickerDeptKey}
+              onClick={() => {
+                if (!movePickerTarget) return
+                const targetDept = departments.find((d) => d.key === movePickerDeptKey)
+                if (!targetDept) return
+                const { user, fromDeptKey, fromDeptName } = movePickerTarget
+                setMovePickerTarget(null)
+                setMovePickerDeptKey('')
+                openMoveConfirmation(user, fromDeptKey, fromDeptName, targetDept.key, targetDept.name)
+              }}
+            >
+              Continue
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 2-Step Department Transfer Confirmation Dialog */}
+      <Dialog
+        open={Boolean(moveDeptTarget)}
+        onOpenChange={(open) => {
+          if (!open && !movingUser) {
+            setMoveDeptTarget(null)
+            setMoveStep(1)
+            setMoveConfirmText('')
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              {moveStep === 1
+                ? 'Confirm Department Transfer (Step 1 of 2)'
+                : 'Final Confirmation (Step 2 of 2)'}
+            </DialogTitle>
+            <DialogDescription className="text-left pt-1">
+              {moveStep === 1 ? (
+                <span>
+                  You are about to transfer{' '}
+                  <span className="font-semibold text-foreground">{moveDeptTarget?.user.fullName}</span>{' '}
+                  to a new department. Please review what happens next:
+                </span>
+              ) : (
+                <span>
+                  Final verification required to move{' '}
+                  <span className="font-semibold text-foreground">{moveDeptTarget?.user.fullName}</span>{' '}
+                  to <span className="font-semibold text-foreground">{moveDeptTarget?.toDeptName}</span>.
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {moveDeptTarget && moveStep === 1 && (
+            <div className="space-y-3 py-1">
+              <div className="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-2.5 text-xs">
+                <div>
+                  <p className="text-muted-foreground">From</p>
+                  <p className="font-semibold text-foreground">{moveDeptTarget.fromDeptName}</p>
+                </div>
+                <ArrowRightLeft className="h-4 w-4 text-muted-foreground shrink-0" />
+                <div className="text-right">
+                  <p className="text-muted-foreground">To</p>
+                  <p className="font-semibold text-primary">{moveDeptTarget.toDeptName}</p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-1.5 text-xs text-amber-900 dark:text-amber-200">
+                <p className="font-semibold">What this transfer will do:</p>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>
+                    All historical data in <b>{moveDeptTarget.fromDeptName}</b> (leads, assignments,
+                    visits, quotations, requisitions, logs) will <b>remain preserved</b>.
+                  </li>
+                  <li>
+                    <b>{moveDeptTarget.user.fullName}</b> will <b>lose access</b> to{' '}
+                    <b>{moveDeptTarget.fromDeptName}</b> pages and old department roles will be cleared.
+                  </li>
+                  <li>
+                    They will start fresh inside <b>{moveDeptTarget.toDeptName}</b>.
+                  </li>
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {moveDeptTarget && moveStep === 2 && (
+            <div className="space-y-3 py-1">
+              <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+                Moving <span className="font-semibold">{moveDeptTarget.user.fullName}</span>:{' '}
+                <span className="font-mono">{moveDeptTarget.fromDeptName}</span> →{' '}
+                <span className="font-mono font-bold text-primary">{moveDeptTarget.toDeptName}</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">
+                  Type{' '}
+                  <span className="font-mono font-bold select-all">
+                    &quot;{moveDeptTarget.toDeptName}&quot;
+                  </span>{' '}
+                  to confirm transfer:
+                </Label>
+                <Input
+                  value={moveConfirmText}
+                  onChange={(e) => setMoveConfirmText(e.target.value)}
+                  placeholder={moveDeptTarget.toDeptName}
+                  className="font-mono text-xs"
+                  autoFocus
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-between gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (moveStep === 2) {
+                  setMoveStep(1)
+                  setMoveConfirmText('')
+                } else {
+                  setMoveDeptTarget(null)
+                  setMoveStep(1)
+                  setMoveConfirmText('')
+                }
+              }}
+              disabled={movingUser}
+            >
+              {moveStep === 2 ? 'Back' : 'Cancel'}
+            </Button>
+
+            {moveStep === 1 ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setMoveStep(2)
+                  setMoveConfirmText('')
+                }}
+              >
+                Continue to Step 2
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleConfirmDepartmentMove()}
+                disabled={
+                  !moveDeptTarget ||
+                  movingUser ||
+                  moveConfirmText.trim() !== moveDeptTarget.toDeptName.trim()
+                }
+              >
+                {movingUser ? 'Moving...' : 'Confirm & Move Department'}
+              </Button>
+            )}
           </div>
         </DialogContent>
       </Dialog>

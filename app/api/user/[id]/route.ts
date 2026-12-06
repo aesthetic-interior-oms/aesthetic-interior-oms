@@ -113,13 +113,19 @@ export async function PATCH(req: Request, { params: paramsPromise }: RouteParams
     if (!authz.ok) {
       return authz.response;
     }
-    const isAdminDepartmentUser = authz.actor.userDepartments.includes("ADMIN");
+    const isAdminDepartmentUser =
+      authz.actor.userDepartments.some((dept) => dept.trim().toUpperCase() === "ADMIN") ||
+      authz.actorRoles.some((role) => role.trim().toUpperCase() === "ADMIN");
     if (!isAdminDepartmentUser) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const body = (await req.json()) as UpdateUserBody;
     const { fullName, email, phone, isActive, clerkUserId, roleNames, departmentNames } = body;
+    const trimmedFullName = typeof fullName === "string" ? fullName.trim() : undefined;
+    if (fullName !== undefined && !trimmedFullName) {
+      return NextResponse.json({ error: "Full name cannot be empty." }, { status: 400 });
+    }
     const actorUserId = authz.actorUserId;
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -135,7 +141,7 @@ export async function PATCH(req: Request, { params: paramsPromise }: RouteParams
       await tx.user.update({
         where: { id },
         data: {
-          ...(fullName !== undefined ? { fullName } : {}),
+          ...(trimmedFullName !== undefined ? { fullName: trimmedFullName } : {}),
           ...(email !== undefined ? { email } : {}),
           ...(phone !== undefined ? { phone } : {}),
           ...(typeof isActive === "boolean" ? { isActive } : {}),
