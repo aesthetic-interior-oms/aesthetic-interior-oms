@@ -85,6 +85,13 @@ export function canVerifyConveyance(actor: NonNullable<Awaited<ReturnType<typeof
   return isConveyanceAccounts(actor) || isProjectCoordinator(actor) || isBoqTeamLeader(actor)
 }
 
+export function canManageConveyanceHistory(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
+  const departments = actor.userDepartments
+    .map((row) => normalizeDepartmentName(row.department.name))
+    .filter((name): name is string => Boolean(name))
+  return departments.includes('ADMIN') || departments.includes('ACCOUNTS') || departments.includes('FINANCE') || isProjectCoordinator(actor)
+}
+
 export function canRequestConveyance(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
   return !actor.userDepartments.some((row) => normalizeDepartmentName(row.department.name) === 'ACCOUNTS')
 }

@@ -221,6 +221,7 @@ model User {
   vendorAgreementsCreated     VendorAgreement[]          @relation("VendorAgreementCreatedBy")
   conveyanceRequests          ConveyanceRequest[]         @relation("ConveyanceRequester")
   conveyanceReviewed          ConveyanceRequest[]         @relation("ConveyanceReviewer")
+  conveyanceAuditLogs         ConveyanceAuditLog[]
   requisitionAmendmentsRequested RequisitionAmendment[]  @relation("RequisitionAmendmentRequestedBy")
   requisitionAmendmentsAcknowledged RequisitionAmendment[] @relation("RequisitionAmendmentAcknowledgedBy")
   procurementWallet              ProcurementWallet?         @relation("ProcurementWalletOwner")
@@ -1026,6 +1027,20 @@ model ConveyanceBill {
 
   @@index([requestId, date])
   @@index([date])
+}
+
+model ConveyanceAuditLog {
+  id           String   @id @default(cuid())
+  requestId    String
+  actorId      String
+  action       String
+  beforeData   Json
+  afterData    Json?
+  createdAt    DateTime @default(now())
+  actor        User     @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([requestId, createdAt])
+  @@index([actorId, createdAt])
 }
 
 model CashFlowDaily {

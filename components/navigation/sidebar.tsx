@@ -123,6 +123,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
           label: 'Finance',
           href: '/crm/admin/finance',
         },
+        { icon: Wallet, label: 'Conveyance Bills', href: '/crm/admin/conveyance' },
         {
           icon: Users,
           label: 'Vendors (AP)',
@@ -168,7 +169,6 @@ const navigationGroups: Record<string, NavGroup[]> = {
           label: 'Overheads',
           href: '/crm/admin/overheads',
         },
-        { icon: Wallet, label: 'Conveyance Bills', href: '/crm/accounts/conveyance' },
         { icon: Receipt, label: 'Token Money', href: '/crm/admin/token-money' },
       ],
     },
@@ -725,6 +725,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
           label: 'Finance',
           href: '/crm/admin/finance',
         },
+        { icon: Wallet, label: 'Conveyance Bills', href: '/crm/admin/conveyance' },
         {
           icon: Users,
           label: 'Vendors (AP)',

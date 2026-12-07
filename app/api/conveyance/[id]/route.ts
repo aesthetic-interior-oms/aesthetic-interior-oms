@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { NotificationType } from '@/generated/prisma/client'
+import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
-import { canVerifyConveyance, getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
+import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
 import { parseConveyanceBills, takaAmountInWords } from '@/lib/conveyance-bills'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
@@ -19,16 +19,16 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
   // Owner edit flow (when status is not being changed)
   if (status === undefined) {
-    const current = await prisma.conveyanceRequest.findUnique({ where: { id } })
+    const current = await prisma.conveyanceRequest.findUnique({ where: { id }, include: { bills: { orderBy: { date: 'asc' } } } })
     if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
-    const departments = actor.userDepartments.map((r) => normalizeDepartmentName(r.department.name))
-    const isAdmin = departments.includes('ADMIN')
-    if (current.requesterId !== actor.id && !isAdmin) {
+    const canManageHistory = canManageConveyanceHistory(actor)
+    const isOwner = current.requesterId === actor.id
+    if (!isOwner && !canManageHistory) {
       return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
     }
 
-    if (current.status !== 'PENDING') {
+    if (!canManageHistory && current.status !== 'PENDING') {
       return NextResponse.json(
         { success: false, error: 'Approved, paid, or reviewed conveyance requests cannot be edited.' },
         { status: 409 },
@@ -45,25 +45,37 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       )
     }
 
-    const updated = await prisma.conveyanceRequest.update({
-      where: { id },
-      data: {
-        clientName,
-        clientLocation,
-        amount: parsed.total,
-        bills: {
-          deleteMany: {},
-          create: parsed.bills.map((bill) => ({
-            date: new Date(`${bill.date}T00:00:00.000Z`),
-            from: bill.from,
-            to: bill.to,
-            mode: bill.mode,
-            purpose: bill.purpose,
-            amount: bill.amount,
-          })),
+    const beforeData = JSON.parse(JSON.stringify(current))
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.conveyanceRequest.update({
+        where: { id },
+        data: {
+          clientName,
+          clientLocation,
+          amount: parsed.total,
+          ...(current.approvedAmount == null ? {} : { approvedAmount: Math.min(current.approvedAmount, parsed.total) }),
+          bills: {
+            deleteMany: {},
+            create: parsed.bills.map((bill) => ({
+              date: new Date(`${bill.date}T00:00:00.000Z`),
+              from: bill.from,
+              to: bill.to,
+              mode: bill.mode,
+              purpose: bill.purpose,
+              amount: bill.amount,
+            })),
+          },
         },
-      },
-      include: { bills: { orderBy: { date: 'asc' } } },
+        include: { bills: { orderBy: { date: 'asc' } } },
+      })
+      await tx.conveyanceAuditLog.create({ data: {
+        requestId: id,
+        actorId: actor.id,
+        action: 'EDITED',
+        beforeData,
+        afterData: JSON.parse(JSON.stringify(row)),
+      } })
+      return row
     })
 
     return NextResponse.json({
@@ -82,7 +94,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     return NextResponse.json({ success: false, error: 'Only Accounts or Admin can mark requests as paid.' }, { status: 403 })
   }
 
-  const current = await prisma.conveyanceRequest.findUnique({ where: { id } })
+  const current = await prisma.conveyanceRequest.findUnique({ where: { id }, include: { bills: { orderBy: { date: 'asc' } } } })
   if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
   // Reviewers cannot approve their own conveyance requests (unless Admin)
@@ -123,14 +135,25 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const assignedVoucher = status === 'APPROVED' && !voucherNo
       ? `CV-${current.createdAt.toISOString().slice(0, 10).replaceAll('-', '')}-${id.slice(-6).toUpperCase()}`
       : voucherNo
-    const updated = await prisma.conveyanceRequest.update({ where: { id }, data: {
-      status,
-      ...(status === 'APPROVED' ? { approvedAmount: resolvedApprovedAmount, voucherNo: assignedVoucher, pcNote } : {}),
-      ...(status === 'REJECTED' ? { approvedAmount: 0 } : {}),
-      ...(note !== null ? { accountsNote: note } : {}),
-      reviewedById: actor.id,
-      reviewedAt: new Date(),
-    } })
+    const beforeData = JSON.parse(JSON.stringify(current))
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.conveyanceRequest.update({ where: { id }, data: {
+        status,
+        ...(status === 'APPROVED' ? { approvedAmount: resolvedApprovedAmount, voucherNo: assignedVoucher, pcNote } : {}),
+        ...(status === 'REJECTED' ? { approvedAmount: 0 } : {}),
+        ...(note !== null ? { accountsNote: note } : {}),
+        reviewedById: actor.id,
+        reviewedAt: new Date(),
+      }, include: { bills: { orderBy: { date: 'asc' } } } })
+      await tx.conveyanceAuditLog.create({ data: {
+        requestId: id,
+        actorId: actor.id,
+        action: 'STATUS_CHANGED',
+        beforeData,
+        afterData: JSON.parse(JSON.stringify(row)),
+      } })
+      return row
+    })
 
     // Notify requester (in-app DB + FCM push)
     try {
@@ -191,22 +214,31 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   if (!actor) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await context.params
-  const current = await prisma.conveyanceRequest.findUnique({ where: { id } })
+  const current = await prisma.conveyanceRequest.findUnique({ where: { id }, include: { bills: { orderBy: { date: 'asc' } } } })
   if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
-  const departments = actor.userDepartments.map((r) => normalizeDepartmentName(r.department.name))
-  const isAdmin = departments.includes('ADMIN')
-  if (current.requesterId !== actor.id && !isAdmin) {
+  const canManageHistory = canManageConveyanceHistory(actor)
+  const isOwner = current.requesterId === actor.id
+  if (!isOwner && !canManageHistory) {
     return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
   }
 
-  if (current.status !== 'PENDING') {
+  if (!canManageHistory && current.status !== 'PENDING') {
     return NextResponse.json(
       { success: false, error: 'Approved, paid, or reviewed conveyance requests cannot be deleted.' },
       { status: 409 },
     )
   }
 
-  await prisma.conveyanceRequest.delete({ where: { id } })
+  await prisma.$transaction(async (tx) => {
+    await tx.conveyanceAuditLog.create({ data: {
+      requestId: id,
+      actorId: actor.id,
+      action: 'DELETED',
+      beforeData: JSON.parse(JSON.stringify(current)),
+      afterData: Prisma.JsonNull,
+    } })
+    await tx.conveyanceRequest.delete({ where: { id } })
+  })
   return NextResponse.json({ success: true })
 }
