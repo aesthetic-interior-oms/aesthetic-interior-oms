@@ -202,6 +202,7 @@ interface ConveyanceVerificationModuleProps {
   departmentBadgeText?: string
   initialStatus?: string
   initialViewMode?: 'cheque' | 'list'
+  fullWidth?: boolean
 }
 
 export function ConveyanceVerificationModule({
@@ -210,6 +211,7 @@ export function ConveyanceVerificationModule({
   departmentBadgeText,
   initialStatus = 'PENDING',
   initialViewMode = 'cheque',
+  fullWidth = false,
 }: ConveyanceVerificationModuleProps) {
   const [range, setRange] = useState(initialRange)
   const [receivedBy, setReceivedBy] = useState('ALL')
@@ -423,7 +425,7 @@ export function ConveyanceVerificationModule({
   }, [requests])
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
+    <div className={fullWidth ? 'w-full max-w-none space-y-6 px-4 py-5 sm:px-6 lg:px-8' : 'mx-auto max-w-7xl space-y-6 p-4 md:p-8'}>
       {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
         <div className="space-y-1">
@@ -1120,7 +1122,7 @@ export function ConveyanceVerificationModule({
             /* DENSE TABULAR LIST VIEW */
             /* ======================================================== */
             <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-              <table className="w-full text-xs">
+              <table className={`w-full ${fullWidth ? 'min-w-[1000px] text-sm' : 'text-xs'}`}>
                 <thead>
                   <tr className="border-b bg-muted/50 text-left font-semibold text-muted-foreground">
                     <th className="py-3 px-3 w-8"></th>

@@ -11,6 +11,8 @@ export default function AccountsConveyancePage() {
         roleSubtitle="Audit submitted conveyance leaves, verify travel expense claims, and disburse payments to mark records as paid."
         departmentBadgeText="Accounts Disbursement"
         initialStatus="ALL"
+        initialViewMode="list"
+        fullWidth
       />
     </div>
   )
