@@ -8,6 +8,8 @@ export const CAD_WORK_UPLOAD_MAX_BYTES = CAD_BUCKET_UPLOAD_MAX_BYTES
 export const VISUALIZER_BUCKET_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
 export const VISUALIZER_WORK_UPLOAD_MAX_BYTES = VISUALIZER_BUCKET_UPLOAD_MAX_BYTES
 
+export const CONVEYANCE_IMAGE_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
+
 export function formatBytesToMbLabel(sizeBytes: number): string {
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)}MB`
 }

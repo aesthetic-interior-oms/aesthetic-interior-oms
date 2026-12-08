@@ -1,5 +1,6 @@
 import {
   CAD_BUCKET_UPLOAD_MAX_BYTES,
+  CONVEYANCE_IMAGE_UPLOAD_MAX_BYTES,
   DIRECT_BUCKET_UPLOAD_MAX_BYTES,
   VISUALIZER_BUCKET_UPLOAD_MAX_BYTES,
   formatBytesToMbLabel,
@@ -17,6 +18,7 @@ export type ClientGCSUploadContext =
   | 'website-team'
   | 'website-testimonial'
   | 'boq-item'
+  | 'conveyance-request'
 
 export type UploadedGCSFileMeta = {
   url: string
@@ -35,6 +37,7 @@ type UploadDirectGCSInput = {
 }
 
 function getUploadMaxBytes(context: ClientGCSUploadContext): number {
+  if (context === 'conveyance-request') return CONVEYANCE_IMAGE_UPLOAD_MAX_BYTES
   if (context === 'visualizer-work') return VISUALIZER_BUCKET_UPLOAD_MAX_BYTES
   if (context === 'cad-work') return CAD_BUCKET_UPLOAD_MAX_BYTES
   return DIRECT_BUCKET_UPLOAD_MAX_BYTES

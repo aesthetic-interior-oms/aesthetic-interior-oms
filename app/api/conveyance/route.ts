@@ -11,6 +11,7 @@ import {
   parseConveyanceRange,
 } from '@/lib/conveyance'
 import { parseConveyanceBills, takaAmountInWords } from '@/lib/conveyance-bills'
+import { isGCSUploadUrl } from '@/lib/gcs-storage'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -53,6 +54,8 @@ export async function GET(request: NextRequest) {
     requestId: row.id,
     clientName: row.clientName,
     clientLocation: row.clientLocation,
+    note: row.note,
+    imageUrl: row.imageUrl,
     submittedAt: row.createdAt,
     requester: row.requester,
     status: row.status,
@@ -153,16 +156,20 @@ export async function POST(request: NextRequest) {
   if (!actor) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   if (!canRequestConveyance(actor)) return NextResponse.json({ success: false, error: 'Accounts users cannot submit employee conveyance requests.' }, { status: 403 })
   const body = await request.json().catch(() => null)
+  const parsed = parseConveyanceBills(body?.bills)
   const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : ''
   const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : ''
-  const parsed = parseConveyanceBills(body?.bills)
-  if (!clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsed) {
-    return NextResponse.json({ success: false, error: 'Enter the client name and location, then complete every bill row with valid details and amount.' }, { status: 400 })
+  const note = typeof body?.note === 'string' ? body.note.trim() : ''
+  const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : ''
+  if (!clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsed || note.length > 1000 || imageUrl.length > 2000 || (imageUrl && !isGCSUploadUrl(imageUrl, `conveyance-requests/${actor.id}`))) {
+    return NextResponse.json({ success: false, error: 'Complete the project and client details, valid bill rows, and attach an image uploaded to this conveyance request if provided.' }, { status: 400 })
   }
   const created = await prisma.conveyanceRequest.create({
     data: {
       requesterId: actor.id,
       amount: parsed.total,
+      note: note || null,
+      imageUrl: imageUrl || null,
       clientName,
       clientLocation,
       bills: { create: parsed.bills.map((bill) => ({ date: new Date(`${bill.date}T00:00:00.000Z`), from: bill.from, to: bill.to, mode: bill.mode, purpose: bill.purpose, amount: bill.amount })) },

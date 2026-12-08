@@ -5,6 +5,7 @@ import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, is
 import { parseConveyanceBills, takaAmountInWords } from '@/lib/conveyance-bills'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
+import { isGCSUploadUrl } from '@/lib/gcs-storage'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -35,12 +36,14 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       )
     }
 
-    const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : ''
-    const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : ''
     const parsed = parseConveyanceBills(body?.bills)
-    if (!clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsed) {
+    const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : current.clientName ?? ''
+    const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : current.clientLocation ?? ''
+    const note = typeof body?.note === 'string' ? body.note.trim() : body?.note === null ? '' : current.note ?? ''
+    const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : body?.imageUrl === null ? null : current.imageUrl
+    if (!parsed || note.length > 1000 || !clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || (imageUrl && (imageUrl.length > 2000 || !isGCSUploadUrl(imageUrl, 'conveyance-requests')))) {
       return NextResponse.json(
-        { success: false, error: 'Enter the project name and client name, then complete every bill row with valid details and amount.' },
+        { success: false, error: 'Complete the project and client details, valid bill rows, and use an uploaded conveyance image if provided.' },
         { status: 400 },
       )
     }
@@ -52,6 +55,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         data: {
           clientName,
           clientLocation,
+          note: note || null,
+          imageUrl,
           amount: parsed.total,
           ...(current.approvedAmount == null ? {} : { approvedAmount: Math.min(current.approvedAmount, parsed.total) }),
           bills: {

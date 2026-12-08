@@ -1,0 +1,3 @@
+ALTER TABLE "ConveyanceRequest"
+    ADD COLUMN IF NOT EXISTS "note" TEXT,
+    ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;

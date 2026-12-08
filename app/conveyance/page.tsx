@@ -16,6 +16,7 @@ import {
   XCircle,
   FileText,
   Building2,
+  Image,
   MapPin,
   ArrowRight,
   Search,
@@ -25,6 +26,7 @@ import {
   Ban,
   Scissors
 } from 'lucide-react'
+import { uploadDirectGCSFile } from '@/lib/client-gcs-upload'
 
 type BillDraft = { date: string; from: string; to: string; mode: string; purpose: string; amount: string }
 type BillRow = Omit<BillDraft, 'amount'> & { amount: number; id: string }
@@ -40,6 +42,8 @@ type RequestRow = {
   approvedAmount: number | null
   pcNote: string | null
   accountsNote: string | null
+  note: string | null
+  imageUrl: string | null
   bills: BillRow[]
 }
 
@@ -80,6 +84,10 @@ export default function ConveyancePage() {
   const [amountInWords, setAmountInWords] = useState('')
   const [clientName, setClientName] = useState('')
   const [clientLocation, setClientLocation] = useState('')
+  const [note, setNote] = useState('')
+  const [imageUrl, setImageUrl] = useState('')
+  const [imagePreview, setImagePreview] = useState('')
+  const [uploadingImage, setUploadingImage] = useState(false)
   const [bills, setBills] = useState<BillDraft[]>([blankBill()])
   const [isFormOpen, setIsFormOpen] = useState(false)
 
@@ -104,6 +112,47 @@ export default function ConveyancePage() {
 
   const closeForm = () => {
     setIsFormOpen(false)
+  }
+
+  const handleImageSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    event.target.value = ''
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      toast.error('Choose a JPG, PNG, or WebP image.')
+      event.target.value = ''
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('The image must be 10 MB or smaller.')
+      event.target.value = ''
+      return
+    }
+    if (!actorInfo.id) {
+      toast.error('Your account is still loading. Try selecting the image again.')
+      return
+    }
+
+    setUploadingImage(true)
+    if (imagePreview) URL.revokeObjectURL(imagePreview)
+    setImagePreview(URL.createObjectURL(file))
+    try {
+      const uploaded = await uploadDirectGCSFile({ file, context: 'conveyance-request', ownerId: actorInfo.id })
+      setImageUrl(uploaded.url)
+      toast.success('Image attached to this request.')
+    } catch (error) {
+      setImageUrl('')
+      setImagePreview('')
+      toast.error(error instanceof Error ? error.message : 'Could not upload image.')
+    } finally {
+      setUploadingImage(false)
+    }
+  }
+
+  const removeImage = () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview)
+    setImagePreview('')
+    setImageUrl('')
   }
 
   // Current logged in user actor information & department
@@ -195,6 +244,8 @@ export default function ConveyancePage() {
       const payload = {
         clientName,
         clientLocation,
+        note: note.trim() || null,
+        imageUrl: imageUrl || null,
         bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) }))
       }
       const response = await fetch('/api/conveyance', {
@@ -207,6 +258,8 @@ export default function ConveyancePage() {
       toast.success('Conveyance cheque request submitted successfully')
       setClientName('')
       setClientLocation('')
+      setNote('')
+      removeImage()
       setBills([blankBill()])
       setAmountInWords('')
       setIsFormOpen(false)
@@ -270,6 +323,7 @@ export default function ConveyancePage() {
         const matchesClient = row.clientName.toLowerCase().includes(query)
         const matchesLocation = row.clientLocation.toLowerCase().includes(query)
         const matchesVoucher = row.voucherNo ? row.voucherNo.toLowerCase().includes(query) : false
+        const matchesNote = row.note ? row.note.toLowerCase().includes(query) : false
         const matchesId = row.id.toLowerCase().includes(query)
         const matchesBills = row.bills.some(
           (b) =>
@@ -278,7 +332,7 @@ export default function ConveyancePage() {
             b.purpose.toLowerCase().includes(query)
         )
 
-        if (!matchesClient && !matchesLocation && !matchesVoucher && !matchesId && !matchesBills) {
+        if (!matchesClient && !matchesLocation && !matchesVoucher && !matchesId && !matchesBills && !matchesNote) {
           return false
         }
       }
@@ -563,6 +617,30 @@ export default function ConveyancePage() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <label className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-zinc-300">
+                    Narration / Note <span className="font-normal normal-case tracking-normal text-slate-400">(Optional)</span>
+                    <textarea
+                      maxLength={1000}
+                      value={note}
+                      onChange={(event) => setNote(event.target.value)}
+                      placeholder="Add a short explanation for Accounts or the Project Coordinator"
+                      className="min-h-24 w-full resize-y rounded-md border border-slate-300 bg-white/90 p-3 text-sm font-normal normal-case tracking-normal text-slate-800 outline-none focus:ring-2 focus:ring-slate-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                    />
+                  </label>
+                  <div className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-zinc-300">
+                    <span>Supporting Image <span className="font-normal normal-case tracking-normal text-slate-400">(Optional · JPG, PNG, WebP up to 10 MB)</span></span>
+                    <div className="flex min-h-24 flex-wrap items-center gap-3 rounded-md border border-dashed border-slate-300 bg-white/70 p-3 dark:border-zinc-700 dark:bg-zinc-900/50">
+                      {imagePreview ? <img src={imagePreview} alt="Conveyance attachment preview" className="h-20 w-28 rounded border object-cover" /> : <Image className="h-8 w-8 text-slate-400" />}
+                      <div className="flex flex-col items-start gap-2">
+                        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void handleImageSelect(event)} disabled={uploadingImage} className="max-w-full text-xs font-normal normal-case tracking-normal file:mr-2 file:rounded file:border-0 file:bg-slate-100 file:px-2 file:py-1 file:text-xs dark:file:bg-zinc-800" />
+                        {uploadingImage ? <span className="inline-flex items-center gap-1 text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Uploading…</span> : imageUrl ? <span className="text-emerald-700 dark:text-emerald-400">Image attached</span> : null}
+                        {imagePreview && <button type="button" onClick={removeImage} disabled={uploadingImage} className="text-rose-600 hover:underline">Remove image</button>}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Wide Cheque Expense Ledger (Attached Bill Slips Table) */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between border-b border-slate-300 dark:border-zinc-700 pb-2">
@@ -771,7 +849,7 @@ export default function ConveyancePage() {
 
                     <Button
                       type="submit"
-                      disabled={saving || estimateLoading || calculatedTotal <= 0}
+                      disabled={saving || uploadingImage || estimateLoading || calculatedTotal <= 0}
                       className="px-6 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900 font-serif font-bold text-sm tracking-wide shadow-md transition-all active:scale-95"
                     >
                       {saving ? (
@@ -1163,6 +1241,9 @@ export default function ConveyancePage() {
                       {row.accountsNote}
                     </div>
                   )}
+
+                  {row.note && <div className="rounded border border-slate-200 bg-white/70 p-2 text-xs text-slate-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200"><strong className="mr-1">Narration:</strong>{row.note}</div>}
+                  {row.imageUrl && <a href={row.imageUrl} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-2 rounded border border-slate-200 bg-white/70 p-2 text-xs text-blue-700 hover:underline dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-blue-300"><img src={row.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
 
                   {/* PC Deduction note — shown to SE when their amount was adjusted */}
                   {(row.status === 'APPROVED' || row.status === 'PAID') && row.approvedAmount != null && row.approvedAmount < row.amount && (

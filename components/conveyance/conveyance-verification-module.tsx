@@ -67,6 +67,8 @@ type ConveyanceBill = {
   voucherNo: string | null
   accountsNote: string | null
   reviewedBy: { fullName: string } | null
+  note: string | null
+  imageUrl: string | null
 }
 
 type ConveyanceRow = {
@@ -82,6 +84,8 @@ type ConveyanceRow = {
   approvedAmount: number | null
   pcNote: string | null
   accountsNote: string | null
+  note: string | null
+  imageUrl: string | null
   bills: Array<{
     id: string
     date: string
@@ -409,6 +413,7 @@ export function ConveyanceVerificationModule({
         r.requester.fullName.toLowerCase().includes(q) ||
         r.clientName.toLowerCase().includes(q) ||
         r.clientLocation.toLowerCase().includes(q) ||
+        (r.note ?? '').toLowerCase().includes(q) ||
         (r.voucherNo && r.voucherNo.toLowerCase().includes(q)) ||
         r.bills.some(
           (b) =>
@@ -953,6 +958,9 @@ export function ConveyanceVerificationModule({
                         </div>
                       </div>
 
+                      {req.note && <div className="rounded border bg-muted/30 px-3 py-2 text-xs"><strong>Requester narration:</strong> {req.note}</div>}
+                      {req.imageUrl && <a href={req.imageUrl} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-2 rounded border bg-background px-2 py-1.5 text-xs text-primary hover:underline"><img src={req.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
+
                       {/* Transit Leg Slips */}
                       <div className="space-y-1.5 pt-1">
                         <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
@@ -1330,6 +1338,8 @@ export function ConveyanceVerificationModule({
                                     <strong>Accounts Note:</strong> {req.accountsNote}
                                   </div>
                                 ) : null}
+                                {req.note && <div className="rounded bg-muted/40 p-2 text-xs"><strong>Requester narration:</strong> {req.note}</div>}
+                                {req.imageUrl && <a href={req.imageUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs text-primary hover:underline"><img src={req.imageUrl} alt="Conveyance attachment" className="h-10 w-14 rounded object-cover" />View attached image</a>}
                                 {/* Prepared vs Approved summary in list expanded row */}
                                 {(req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null && (
                                   <div className={`text-[11px] p-2 rounded border flex flex-wrap items-center gap-3 ${

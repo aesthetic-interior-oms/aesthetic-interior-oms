@@ -13,7 +13,7 @@ import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
 type Bill = { id?: string; date: string; from: string; to: string; mode: string; purpose: string; amount: number | string }
 type Request = {
   id: string; requesterId: string; amount: number; clientName: string; clientLocation: string; status: string
-  voucherNo: string | null; approvedAmount: number | null; accountsNote: string | null; createdAt: string
+  voucherNo: string | null; approvedAmount: number | null; accountsNote: string | null; note: string | null; imageUrl: string | null; createdAt: string
   requester: { id: string; fullName: string }; bills: Bill[]
 }
 type AuditLog = {
@@ -40,6 +40,7 @@ export function ConveyanceHistoryManager() {
   const [editing, setEditing] = useState<Request | null>(null)
   const [clientName, setClientName] = useState('')
   const [clientLocation, setClientLocation] = useState('')
+  const [note, setNote] = useState('')
   const [bills, setBills] = useState<Bill[]>([])
 
   const load = useCallback(async () => {
@@ -67,7 +68,7 @@ export function ConveyanceHistoryManager() {
     const needle = query.trim().toLowerCase()
     return requests.filter((request) => {
       if (status !== 'ALL' && request.status !== status) return false
-      return !needle || [request.requester.fullName, request.clientName, request.clientLocation, request.voucherNo ?? '', ...request.bills.flatMap((bill) => [bill.from, bill.to, bill.purpose])]
+      return !needle || [request.requester.fullName, request.clientName, request.clientLocation, request.voucherNo ?? '', request.note ?? '', ...request.bills.flatMap((bill) => [bill.from, bill.to, bill.purpose])]
         .some((value) => value.toLowerCase().includes(needle))
     })
   }, [requests, query, status])
@@ -76,6 +77,7 @@ export function ConveyanceHistoryManager() {
     setEditing(request)
     setClientName(request.clientName)
     setClientLocation(request.clientLocation)
+    setNote(request.note ?? '')
     setBills(request.bills.map((bill) => ({ ...bill, date: dateOnly(bill.date) })))
   }
 
@@ -85,7 +87,7 @@ export function ConveyanceHistoryManager() {
     try {
       const response = await fetch(`/api/conveyance/${editing.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientName, clientLocation, bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) })) }),
+        body: JSON.stringify({ clientName, clientLocation, note: note.trim() || null, bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) })) }),
       })
       const data = await response.json()
       if (!response.ok || !data.success) throw new Error(data.error || 'Could not save changes.')
@@ -154,7 +156,7 @@ export function ConveyanceHistoryManager() {
                 <thead><tr className="border-y bg-muted/40 text-xs uppercase text-muted-foreground"><th className="p-3">Requester</th><th className="p-3">Client / project</th><th className="p-3">Submitted</th><th className="p-3">Voucher</th><th className="p-3">Status</th><th className="p-3 text-right">Amount</th><th className="p-3 text-right">Actions</th></tr></thead>
                 <tbody>{filtered.map((request) => <tr key={request.id} className="border-b last:border-0 hover:bg-muted/20">
                   <td className="p-3 font-medium">{request.requester.fullName}<div className="text-xs text-muted-foreground">{request.bills.length} bill {request.bills.length === 1 ? 'row' : 'rows'}</div></td>
-                  <td className="p-3">{request.clientName}<div className="text-xs text-muted-foreground">{request.clientLocation}</div></td>
+                  <td className="p-3">{request.clientName}<div className="text-xs text-muted-foreground">{request.clientLocation}</div>{request.note && <div className="mt-1 max-w-64 truncate text-xs text-muted-foreground" title={request.note}>Note: {request.note}</div>}{request.imageUrl && <a href={request.imageUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary hover:underline">View attachment</a>}</td>
                   <td className="p-3">{new Date(request.createdAt).toLocaleDateString()}</td>
                   <td className="p-3">{request.voucherNo ?? '—'}</td>
                   <td className="p-3"><Badge className={statusColor[request.status] ?? ''} variant="outline">{request.status}</Badge></td>
@@ -181,6 +183,8 @@ export function ConveyanceHistoryManager() {
             <label className="space-y-1 text-sm">Project / client name<Input value={clientName} onChange={(event) => setClientName(event.target.value)} /></label>
             <label className="space-y-1 text-sm">Client location<Input value={clientLocation} onChange={(event) => setClientLocation(event.target.value)} /></label>
           </div>
+          <label className="block space-y-1 text-sm">Narration / Note (optional)<textarea maxLength={1000} className="min-h-24 w-full resize-y rounded-md border bg-background p-3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add context for this conveyance request" /></label>
+          {editing?.imageUrl && <a href={editing.imageUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline"><img src={editing.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
           <div className="space-y-3">
             <div className="flex items-center justify-between"><h3 className="font-semibold">Bill rows</h3><Button type="button" variant="outline" size="sm" onClick={() => setBills((rows) => [...rows, blankBill()])}><Plus className="mr-1 h-4 w-4" /> Add row</Button></div>
             {bills.map((bill, index) => <div key={`${bill.id ?? 'new'}-${index}`} className="rounded-lg border p-3">

@@ -996,6 +996,8 @@ model ConveyanceRequest {
   amount         Float
   clientName     String
   clientLocation String
+  note           String?
+  imageUrl       String?
   status         String   @default("PENDING")
   voucherNo      String?  @unique
   approvedAmount Float?

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { uploadToGCS, generateGCSSignedUploadUrl } from '@/lib/gcs-storage'
+import { CONVEYANCE_IMAGE_UPLOAD_MAX_BYTES } from '@/lib/upload-limits'
 import {
   ALLOWED_CAD_UPLOAD_EXTENSIONS,
   ALLOWED_CAD_UPLOAD_MIME_TYPES,
@@ -9,6 +10,14 @@ import {
   sanitizeCadFileName,
   MAX_CAD_SUBMISSION_FILE_SIZE_BYTES,
 } from '@/lib/cad-work'
+
+const conveyanceImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const conveyanceImageExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp'])
+
+function isAllowedConveyanceImage(fileName: string, fileType: string, sizeBytes: number) {
+  const extension = fileName.toLowerCase().match(/\.[^.]+$/)?.[0] ?? ''
+  return sizeBytes > 0 && sizeBytes <= CONVEYANCE_IMAGE_UPLOAD_MAX_BYTES && conveyanceImageTypes.has(fileType.toLowerCase()) && conveyanceImageExtensions.has(extension)
+}
 
 /**
  * POST /api/gcs/upload
@@ -80,6 +89,10 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      if (context === 'conveyance-request' && !isAllowedConveyanceImage(fileName, fileType || '', sizeBytes ?? 0)) {
+        return NextResponse.json({ success: false, error: 'Conveyance attachments must be JPG, PNG, or WebP images up to 10 MB.' }, { status: 400 })
+      }
+
       const folder = resolveGCSFolder(context, ownerId)
       const resolvedFileType =
         fileType ||
@@ -144,6 +157,10 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         )
       }
+    }
+
+    if (context === 'conveyance-request' && !isAllowedConveyanceImage(file.name, file.type || '', file.size)) {
+      return NextResponse.json({ success: false, error: 'Conveyance attachments must be JPG, PNG, or WebP images up to 10 MB.' }, { status: 400 })
     }
 
     // Resolve the GCS folder path from context + ownerId
@@ -217,6 +234,8 @@ function resolveGCSFolder(context: string, ownerId: string): string {
       return `website-testimonials/${ownerId}`
     case 'boq-item':
       return `boq-catalog/${ownerId}`
+    case 'conveyance-request':
+      return `conveyance-requests/${ownerId}`
     default:
       return `attachments/${ownerId}`
   }
