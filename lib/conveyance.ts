@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { hasBoqLeaderRole } from '@/lib/boq-roles'
 import { verifyMobileToken } from '@/lib/mobile-auth'
+import { type ConveyanceCompanionInput } from '@/lib/conveyance-bills'
 
 export async function getConveyanceActor(request?: Request) {
   // 1. Check for Mobile App JWT Bearer Token
@@ -104,4 +105,36 @@ export function parseConveyanceRange(startValue: string | null, endValue: string
   if (endValue) end.setUTCDate(end.getUTCDate() + 1)
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) return null
   return { gte: start, lt: end }
+}
+
+export async function resolveConveyanceCompanions(
+  companions: ConveyanceCompanionInput[],
+  excludeUserId?: string,
+): Promise<ConveyanceCompanionInput[] | null> {
+  const userIds = companions
+    .map((item) => item.userId)
+    .filter((id): id is string => Boolean(id && id !== excludeUserId))
+
+  const users = userIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: userIds }, isActive: true },
+        select: { id: true, fullName: true },
+      })
+    : []
+
+  const userMap = new Map(users.map((user) => [user.id, user.fullName]))
+  const resolved: ConveyanceCompanionInput[] = []
+
+  for (const item of companions) {
+    if (item.userId) {
+      if (item.userId === excludeUserId) continue
+      const fullName = userMap.get(item.userId)
+      if (!fullName) return null
+      resolved.push({ userId: item.userId, name: fullName })
+    } else {
+      resolved.push({ userId: null, name: item.name })
+    }
+  }
+
+  return resolved
 }

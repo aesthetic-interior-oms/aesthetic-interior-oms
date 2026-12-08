@@ -22,6 +22,43 @@ export type ConveyanceBillInput = {
   amount: number
 }
 
+export type ConveyanceCompanionInput = {
+  userId: string | null
+  name: string
+}
+
+export function parseConveyanceCompanions(input: unknown): ConveyanceCompanionInput[] | null {
+  if (input === undefined || input === null) return []
+  if (!Array.isArray(input) || input.length > 50) return null
+
+  const seenUserIds = new Set<string>()
+  const seenManualNames = new Set<string>()
+  const companions: ConveyanceCompanionInput[] = []
+
+  for (const item of input) {
+    if (!item || typeof item !== 'object') return null
+    const row = item as Record<string, unknown>
+    const rawUserId = typeof row.userId === 'string' ? row.userId.trim() : ''
+    const userId = rawUserId || null
+    const rawName = typeof row.name === 'string' ? row.name.trim() : ''
+
+    if (userId) {
+      if (userId.length > 100) return null
+      if (seenUserIds.has(userId)) continue
+      seenUserIds.add(userId)
+      companions.push({ userId, name: rawName.slice(0, 120) })
+    } else {
+      if (!rawName || rawName.length > 120) return null
+      const normalized = rawName.toLowerCase()
+      if (seenManualNames.has(normalized)) continue
+      seenManualNames.add(normalized)
+      companions.push({ userId: null, name: rawName })
+    }
+  }
+
+  return companions
+}
+
 export function parseConveyanceBills(input: unknown): { bills: ConveyanceBillInput[]; total: number } | null {
   if (!Array.isArray(input) || input.length < 1 || input.length > 100) return null
   const modeValues = new Set<string>(CONVEYANCE_MODES.map((mode) => mode.value))

@@ -19,8 +19,9 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams
   const date = parseConveyanceRange(params.get('startDate'), params.get('endDate'))
   if (!date) return NextResponse.json({ success: false, error: 'Invalid date range' }, { status: 400 })
-  const billWhere: Prisma.ConveyanceBillWhereInput = { date }
-  const where: Prisma.ConveyanceRequestWhereInput = { bills: { some: billWhere } }
+  const dateBy = params.get('dateBy') === 'submitted' ? 'submitted' : 'transportation'
+  const billWhere: Prisma.ConveyanceBillWhereInput = dateBy === 'submitted' ? {} : { date }
+  const where: Prisma.ConveyanceRequestWhereInput = dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }
   if (params.get('receivedBy')) where.requesterId = params.get('receivedBy')!
   const voucher = params.get('voucher')?.trim()
   if (voucher) where.voucherNo = { contains: voucher, mode: 'insensitive' }
@@ -50,8 +51,8 @@ export async function GET(request: NextRequest) {
         h(Text, { style: [styles.cell, styles.date] }, 'Date'),
         h(Text, { style: [styles.cell, styles.submitted] }, 'Submitted'),
         h(Text, { style: [styles.cell, styles.user] }, 'User'),
-        h(Text, { style: [styles.cell, styles.client] }, 'Client'),
-        h(Text, { style: [styles.cell, styles.location] }, 'Location'),
+        h(Text, { style: [styles.cell, styles.client] }, 'Project Name'),
+        h(Text, { style: [styles.cell, styles.location] }, 'Client Name'),
         h(Text, { style: [styles.cell, styles.route] }, 'Route'),
         h(Text, { style: [styles.cell, styles.mode] }, 'Mode'),
         h(Text, { style: [styles.cell, styles.purpose] }, 'Purpose'),

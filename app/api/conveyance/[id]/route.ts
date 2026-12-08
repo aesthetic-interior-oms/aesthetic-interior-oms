@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
-import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
-import { parseConveyanceBills, takaAmountInWords } from '@/lib/conveyance-bills'
+import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts, isProjectCoordinator, resolveConveyanceCompanions } from '@/lib/conveyance'
+import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
@@ -20,7 +20,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
   // Owner edit flow (when status is not being changed)
   if (status === undefined) {
-    const current = await prisma.conveyanceRequest.findUnique({ where: { id }, include: { bills: { orderBy: { date: 'asc' } } } })
+    const current = await prisma.conveyanceRequest.findUnique({
+      where: { id },
+      include: {
+        bills: { orderBy: { date: 'asc' } },
+        companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+      },
+    })
     if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
     const canManageHistory = canManageConveyanceHistory(actor)
@@ -37,15 +43,24 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     }
 
     const parsed = parseConveyanceBills(body?.bills)
+    const hasCompanionsField = body?.companions !== undefined
+    const parsedCompanions = hasCompanionsField ? parseConveyanceCompanions(body?.companions) : []
     const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : current.clientName ?? ''
     const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : current.clientLocation ?? ''
     const note = typeof body?.note === 'string' ? body.note.trim() : body?.note === null ? '' : current.note ?? ''
     const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : body?.imageUrl === null ? null : current.imageUrl
-    if (!parsed || note.length > 1000 || !clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || (imageUrl && (imageUrl.length > 2000 || !isGCSUploadUrl(imageUrl, 'conveyance-requests')))) {
+    if (!parsed || !parsedCompanions || note.length > 1000 || !clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || (imageUrl && (imageUrl.length > 2000 || !isGCSUploadUrl(imageUrl, 'conveyance-requests')))) {
       return NextResponse.json(
         { success: false, error: 'Complete the project and client details, valid bill rows, and use an uploaded conveyance image if provided.' },
         { status: 400 },
       )
+    }
+
+    const resolvedCompanions = hasCompanionsField
+      ? await resolveConveyanceCompanions(parsedCompanions, current.requesterId)
+      : null
+    if (hasCompanionsField && !resolvedCompanions) {
+      return NextResponse.json({ success: false, error: 'One or more selected accompanying members are invalid or inactive.' }, { status: 400 })
     }
 
     const beforeData = JSON.parse(JSON.stringify(current))
@@ -70,8 +85,19 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
               amount: bill.amount,
             })),
           },
+          ...(resolvedCompanions
+            ? {
+                companions: {
+                  deleteMany: {},
+                  ...(resolvedCompanions.length ? { create: resolvedCompanions } : {}),
+                },
+              }
+            : {}),
         },
-        include: { bills: { orderBy: { date: 'asc' } } },
+        include: {
+          bills: { orderBy: { date: 'asc' } },
+          companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+        },
       })
       await tx.conveyanceAuditLog.create({ data: {
         requestId: id,
@@ -99,7 +125,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     return NextResponse.json({ success: false, error: 'Only Accounts or Admin can mark requests as paid.' }, { status: 403 })
   }
 
-  const current = await prisma.conveyanceRequest.findUnique({ where: { id }, include: { bills: { orderBy: { date: 'asc' } } } })
+  const current = await prisma.conveyanceRequest.findUnique({
+    where: { id },
+    include: {
+      bills: { orderBy: { date: 'asc' } },
+      companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+    },
+  })
   if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
   // Reviewers cannot approve their own conveyance requests (unless Admin)
@@ -127,11 +159,12 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     resolvedApprovedAmount = proposed
   }
 
-  // Auto-generate PC deduction note when amount is reduced
+  // Auto-generate deduction note when amount is reduced
   let pcNote: string | null = null
   if (status === 'APPROVED' && resolvedApprovedAmount < originalAmount) {
     const deducted = Math.round((originalAmount - resolvedApprovedAmount + Number.EPSILON) * 100) / 100
-    pcNote = `PC deducted ৳${deducted.toLocaleString('en-BD', { maximumFractionDigits: 2 })} from prepared amount of ৳${originalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}.`
+    const reviewerLabel = isProjectCoordinator(actor) ? 'PC' : isConveyanceAccounts(actor) ? 'Accounts' : 'Verifier'
+    pcNote = `${reviewerLabel} deducted ৳${deducted.toLocaleString('en-BD', { maximumFractionDigits: 2 })} from prepared amount of ৳${originalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}.`
   }
 
   const voucherNo = typeof body?.voucherNo === 'string' ? body.voucherNo.trim() || null : current.voucherNo
@@ -149,7 +182,10 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         ...(note !== null ? { accountsNote: note } : {}),
         reviewedById: actor.id,
         reviewedAt: new Date(),
-      }, include: { bills: { orderBy: { date: 'asc' } } } })
+      }, include: {
+        bills: { orderBy: { date: 'asc' } },
+        companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+      } })
       await tx.conveyanceAuditLog.create({ data: {
         requestId: id,
         actorId: actor.id,
@@ -219,7 +255,13 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   if (!actor) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await context.params
-  const current = await prisma.conveyanceRequest.findUnique({ where: { id }, include: { bills: { orderBy: { date: 'asc' } } } })
+  const current = await prisma.conveyanceRequest.findUnique({
+    where: { id },
+    include: {
+      bills: { orderBy: { date: 'asc' } },
+      companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+    },
+  })
   if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
   const canManageHistory = canManageConveyanceHistory(actor)

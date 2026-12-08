@@ -216,11 +216,16 @@ model User {
   stockReceived               StockMovement[]            @relation("StockMovementRecipient")
   materialRequisitionsCreated MaterialRequisition[]      @relation("MaterialRequisitionCreatedBy")
   procurementAssignments MaterialRequisition[] @relation("MaterialRequisitionProcurementAssignee")
-  materialIndentsCreated MaterialIndent[] @relation("MaterialIndentCreatedBy")
+  materialIndentsCreated      MaterialIndent[] @relation("MaterialIndentCreatedBy")
+  materialIndentsSubmitted    MaterialIndent[] @relation("MaterialIndentSubmittedBy")
+  materialIndentsApproved     MaterialIndent[] @relation("MaterialIndentApprovedBy")
+  materialIndentsFinalApproved MaterialIndent[] @relation("MaterialIndentFinalApprovedBy")
+  materialIndentsRejected     MaterialIndent[] @relation("MaterialIndentRejectedBy")
   materialIndentItemsBilled MaterialIndentItem[] @relation("MaterialIndentItemBilledBy")
   vendorAgreementsCreated     VendorAgreement[]          @relation("VendorAgreementCreatedBy")
   conveyanceRequests          ConveyanceRequest[]         @relation("ConveyanceRequester")
   conveyanceReviewed          ConveyanceRequest[]         @relation("ConveyanceReviewer")
+  conveyanceCompanions        ConveyanceCompanion[]       @relation("ConveyanceCompanionUser")
   conveyanceAuditLogs         ConveyanceAuditLog[]
   requisitionAmendmentsRequested RequisitionAmendment[]  @relation("RequisitionAmendmentRequestedBy")
   requisitionAmendmentsAcknowledged RequisitionAmendment[] @relation("RequisitionAmendmentAcknowledgedBy")
@@ -237,6 +242,7 @@ model User {
   purchaseOrdersApproved     PurchaseOrder[]  @relation("PurchaseOrderApprovedBy")
   purchaseOrdersRejected     PurchaseOrder[]  @relation("PurchaseOrderRejectedBy")
   purchaseOrdersDeliveryScheduled PurchaseOrder[] @relation("PurchaseOrderDeliveryScheduledBy")
+  indentItemsDeliveryRescheduled  MaterialIndentItem[] @relation("MaterialIndentItemDeliveryRescheduledBy")
   siteItemCompletionRequested SiteItemCompletionRequest[] @relation("SiteItemCompletionRequestedBy")
   siteItemCompletionReviewed  SiteItemCompletionRequest[] @relation("SiteItemCompletionReviewedBy")
   quotationWorkSubmissions    QuotationWorkSubmission[]   @relation("QuotationWorkSubmittedBy")
@@ -1010,9 +1016,23 @@ model ConveyanceRequest {
   requester      User     @relation("ConveyanceRequester", fields: [requesterId], references: [id], onDelete: Restrict)
   reviewedBy     User?    @relation("ConveyanceReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   bills          ConveyanceBill[]
+  companions     ConveyanceCompanion[]
 
   @@index([requesterId, createdAt])
   @@index([status, createdAt])
+}
+
+model ConveyanceCompanion {
+  id        String            @id @default(cuid())
+  requestId String
+  userId    String?
+  name      String
+  createdAt DateTime          @default(now())
+  request   ConveyanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  user      User?             @relation("ConveyanceCompanionUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([requestId])
+  @@index([userId])
 }
 
 model ConveyanceBill {
@@ -1461,6 +1481,8 @@ enum NotificationType {
   VISIT_RESCHEDULED
   VISIT_CANCELLED
   VISIT_RANK_CHANGE
+  PO_DELIVERY_OVERDUE
+  PO_DELIVERY_RESCHEDULED
 }
 
 enum TransactionType {
@@ -1843,47 +1865,73 @@ model MaterialRequisitionItem {
 }
 
 model MaterialIndent {
-  id             String @id @default(cuid())
-  indentNo       String @unique
-  requisitionId  String
-  leadId         String
-  status         MaterialIndentStatus @default(ISSUED)
-  vendorName     String?
-  transportCost Decimal @default(0) @db.Decimal(14, 2)
-  otherCosts     Decimal @default(0) @db.Decimal(14, 2)
-  subtotal       Decimal @default(0) @db.Decimal(14, 2)
-  total          Decimal @default(0) @db.Decimal(14, 2)
-  notes          String?
-  createdById    String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  requisition    MaterialRequisition @relation(fields: [requisitionId], references: [id], onDelete: Restrict)
-  lead           Lead @relation(fields: [leadId], references: [id], onDelete: Restrict)
-  createdBy      User @relation("MaterialIndentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  items          MaterialIndentItem[]
-  purchaseOrder  PurchaseOrder?
+  id                String @id @default(cuid())
+  indentNo          String @unique
+  requisitionId     String
+  leadId            String
+  status            MaterialIndentStatus @default(DRAFT)
+  vendorName        String?
+  transportCost     Decimal @default(0) @db.Decimal(14, 2)
+  otherCosts        Decimal @default(0) @db.Decimal(14, 2)
+  subtotal          Decimal @default(0) @db.Decimal(14, 2)
+  total             Decimal @default(0) @db.Decimal(14, 2)
+  notes             String?
+  createdById       String
+  submittedById     String?
+  submittedAt       DateTime?
+  approvedById      String?
+  approvedAt        DateTime?
+  finalApprovedById String?
+  finalApprovedAt   DateTime?
+  rejectedById      String?
+  rejectedAt        DateTime?
+  rejectionReason   String?
+  purchasedAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  requisition       MaterialRequisition @relation(fields: [requisitionId], references: [id], onDelete: Restrict)
+  lead              Lead @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  createdBy         User @relation("MaterialIndentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  submittedBy       User? @relation("MaterialIndentSubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+  approvedBy        User? @relation("MaterialIndentApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  finalApprovedBy   User? @relation("MaterialIndentFinalApprovedBy", fields: [finalApprovedById], references: [id], onDelete: SetNull)
+  rejectedBy        User? @relation("MaterialIndentRejectedBy", fields: [rejectedById], references: [id], onDelete: SetNull)
+  items             MaterialIndentItem[]
+  purchaseOrder     PurchaseOrder?
   @@index([requisitionId, createdAt])
   @@index([leadId])
+  @@index([status])
 }
 
 model MaterialIndentItem {
-  id                    String @id @default(cuid())
-  indentId              String
-  requisitionItemId     String
-  quantity              Decimal @db.Decimal(14, 3)
-  unitPrice             Decimal @db.Decimal(14, 2)
-  total                 Decimal @db.Decimal(14, 2)
-  vendorName            String?
-  billedById            String
-  billedAt              DateTime @default(now())
-  billedBy              User @relation("MaterialIndentItemBilledBy", fields: [billedById], references: [id], onDelete: Restrict)
-  indent                MaterialIndent @relation(fields: [indentId], references: [id], onDelete: Cascade)
-  requisitionItem       MaterialRequisitionItem @relation(fields: [requisitionItemId], references: [id], onDelete: Restrict)
+  id                      String @id @default(cuid())
+  indentId                String
+  requisitionItemId       String
+  quantity                Decimal @db.Decimal(14, 3)
+  unitPrice               Decimal @db.Decimal(14, 2)
+  total                   Decimal @db.Decimal(14, 2)
+  vendorName              String?
+  billedById              String
+  billedAt                DateTime @default(now())
+  expectedDeliveryDate    DateTime?
+  deliveryRescheduledAt   DateTime?
+  deliveryRescheduledById String?
+  overdueAlertSentForDate DateTime?
+  billedBy                User @relation("MaterialIndentItemBilledBy", fields: [billedById], references: [id], onDelete: Restrict)
+  deliveryRescheduledBy   User? @relation("MaterialIndentItemDeliveryRescheduledBy", fields: [deliveryRescheduledById], references: [id], onDelete: SetNull)
+  indent                  MaterialIndent @relation(fields: [indentId], references: [id], onDelete: Cascade)
+  requisitionItem         MaterialRequisitionItem @relation(fields: [requisitionItemId], references: [id], onDelete: Restrict)
   @@unique([indentId, requisitionItemId])
   @@index([requisitionItemId])
+  @@index([expectedDeliveryDate])
 }
 
 enum MaterialIndentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  LEADER_APPROVED
+  FINAL_APPROVED
+  PURCHASED
   ISSUED
   CANCELLED
 }

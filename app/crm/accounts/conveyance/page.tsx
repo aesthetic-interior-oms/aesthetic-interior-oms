@@ -12,6 +12,7 @@ export default function AccountsConveyancePage() {
         departmentBadgeText="Accounts Disbursement"
         initialStatus="ALL"
         initialViewMode="list"
+        dateBy="submitted"
         fullWidth
       />
     </div>

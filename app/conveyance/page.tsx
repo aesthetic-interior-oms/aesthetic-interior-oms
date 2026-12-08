@@ -18,6 +18,7 @@ import {
   Building2,
   Image,
   MapPin,
+  User,
   ArrowRight,
   Search,
   RotateCcw,
@@ -27,6 +28,11 @@ import {
   Scissors
 } from 'lucide-react'
 import { uploadDirectGCSFile } from '@/lib/client-gcs-upload'
+import {
+  ConveyanceCompanionsField,
+  type ConveyanceCompanionValue,
+  type ConveyanceMemberOption,
+} from '@/components/conveyance/conveyance-companions-field'
 
 type BillDraft = { date: string; from: string; to: string; mode: string; purpose: string; amount: string }
 type BillRow = Omit<BillDraft, 'amount'> & { amount: number; id: string }
@@ -44,6 +50,7 @@ type RequestRow = {
   accountsNote: string | null
   note: string | null
   imageUrl: string | null
+  companions?: ConveyanceCompanionValue[]
   bills: BillRow[]
 }
 
@@ -88,6 +95,8 @@ export default function ConveyancePage() {
   const [imageUrl, setImageUrl] = useState('')
   const [imagePreview, setImagePreview] = useState('')
   const [uploadingImage, setUploadingImage] = useState(false)
+  const [companions, setCompanions] = useState<ConveyanceCompanionValue[]>([])
+  const [members, setMembers] = useState<ConveyanceMemberOption[]>([])
   const [bills, setBills] = useState<BillDraft[]>([blankBill()])
   const [isFormOpen, setIsFormOpen] = useState(false)
 
@@ -173,6 +182,7 @@ export default function ConveyancePage() {
         const data = await response.json()
         if (!response.ok || !data.success) throw new Error(data.error || 'Could not load conveyance history')
         setRows(data.requests || [])
+        setMembers(data.members || [])
         if (data.actor) {
           setActorInfo(data.actor)
         }
@@ -246,6 +256,7 @@ export default function ConveyancePage() {
         clientLocation,
         note: note.trim() || null,
         imageUrl: imageUrl || null,
+        companions,
         bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) }))
       }
       const response = await fetch('/api/conveyance', {
@@ -259,6 +270,7 @@ export default function ConveyancePage() {
       setClientName('')
       setClientLocation('')
       setNote('')
+      setCompanions([])
       removeImage()
       setBills([blankBill()])
       setAmountInWords('')
@@ -324,6 +336,7 @@ export default function ConveyancePage() {
         const matchesLocation = row.clientLocation.toLowerCase().includes(query)
         const matchesVoucher = row.voucherNo ? row.voucherNo.toLowerCase().includes(query) : false
         const matchesNote = row.note ? row.note.toLowerCase().includes(query) : false
+        const matchesCompanions = (row.companions ?? []).some((c) => c.name.toLowerCase().includes(query))
         const matchesId = row.id.toLowerCase().includes(query)
         const matchesBills = row.bills.some(
           (b) =>
@@ -332,7 +345,7 @@ export default function ConveyancePage() {
             b.purpose.toLowerCase().includes(query)
         )
 
-        if (!matchesClient && !matchesLocation && !matchesVoucher && !matchesId && !matchesBills && !matchesNote) {
+        if (!matchesClient && !matchesLocation && !matchesVoucher && !matchesId && !matchesBills && !matchesNote && !matchesCompanions) {
           return false
         }
       }
@@ -585,7 +598,7 @@ export default function ConveyancePage() {
                   {/* Client Payee */}
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
                     <span className="font-serif font-bold text-slate-700 dark:text-zinc-300 min-w-[130px] uppercase text-xs tracking-wider">
-                      Pay Against Client:
+                      Project Name:
                     </span>
                     <div className="flex-1 relative">
                       <Input
@@ -593,7 +606,7 @@ export default function ConveyancePage() {
                         maxLength={250}
                         value={clientName}
                         onChange={(e) => setClientName(e.target.value)}
-                        placeholder="Client name or project title"
+                        placeholder="Enter project name"
                         className="bg-transparent border-0 border-b-2 border-dotted border-slate-400 dark:border-zinc-600 rounded-none px-2 py-1 text-slate-900 dark:text-zinc-100 font-serif font-bold text-base focus-visible:ring-0 focus-visible:border-slate-800 dark:focus-visible:border-zinc-200 placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 placeholder:font-normal"
                       />
                     </div>
@@ -602,7 +615,7 @@ export default function ConveyancePage() {
                   {/* Client Location */}
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
                     <span className="font-serif font-bold text-slate-700 dark:text-zinc-300 min-w-[140px] uppercase text-xs tracking-wider">
-                      Client / Site Location:
+                      Client Name:
                     </span>
                     <div className="flex-1 relative">
                       <Input
@@ -610,7 +623,7 @@ export default function ConveyancePage() {
                         maxLength={500}
                         value={clientLocation}
                         onChange={(e) => setClientLocation(e.target.value)}
-                        placeholder="e.g. Plot 14, Road 11, Banani, Dhaka"
+                        placeholder="Enter client name"
                         className="bg-transparent border-0 border-b-2 border-dotted border-slate-400 dark:border-zinc-600 rounded-none px-2 py-1 text-slate-900 dark:text-zinc-100 font-serif font-medium text-sm focus-visible:ring-0 focus-visible:border-slate-800 dark:focus-visible:border-zinc-200 placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 placeholder:font-normal"
                       />
                     </div>
@@ -640,6 +653,14 @@ export default function ConveyancePage() {
                     </div>
                   </div>
                 </div>
+
+                <ConveyanceCompanionsField
+                  value={companions}
+                  onChange={setCompanions}
+                  members={members}
+                  excludeUserId={actorInfo.id}
+                  disabled={saving}
+                />
 
                 {/* Wide Cheque Expense Ledger (Attached Bill Slips Table) */}
                 <div className="space-y-2">
@@ -1091,7 +1112,7 @@ export default function ConveyancePage() {
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by client name, project location, voucher ref, destination, or purpose..."
+            placeholder="Search by project name, client name, voucher ref, destination, or purpose..."
             className="pl-9 text-xs sm:text-sm bg-slate-50 dark:bg-zinc-800/60 border-slate-200 dark:border-zinc-700 rounded-lg h-9"
           />
           {searchQuery && (
@@ -1186,13 +1207,13 @@ export default function ConveyancePage() {
                     <div className="space-y-1">
                       <div className="flex items-center gap-1.5">
                         <Building2 className="w-3.5 h-3.5 text-slate-500" />
-                        <span className="text-xs text-slate-500 uppercase font-mono">Client:</span>
+                        <span className="text-xs text-slate-500 uppercase font-mono">Project:</span>
                         <span className="font-serif font-bold text-sm sm:text-base text-slate-900 dark:text-zinc-100">
                           {row.clientName}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                        <User className="w-3.5 h-3.5 text-slate-400" />
                         <span>{row.clientLocation}</span>
                       </div>
                     </div>
@@ -1242,6 +1263,12 @@ export default function ConveyancePage() {
                     </div>
                   )}
 
+                  {row.companions && row.companions.length > 0 && (
+                    <div className="rounded border border-slate-200 bg-white/70 p-2 text-xs text-slate-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200">
+                      <strong className="mr-1">Accompanied by:</strong>
+                      {row.companions.map((c) => (c.userId ? `${c.name} (Member)` : c.name)).join(', ')}
+                    </div>
+                  )}
                   {row.note && <div className="rounded border border-slate-200 bg-white/70 p-2 text-xs text-slate-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200"><strong className="mr-1">Narration:</strong>{row.note}</div>}
                   {row.imageUrl && <a href={row.imageUrl} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-2 rounded border border-slate-200 bg-white/70 p-2 text-xs text-blue-700 hover:underline dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-blue-300"><img src={row.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
 

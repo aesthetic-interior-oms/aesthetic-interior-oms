@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { DateRangePicker } from '@/components/ui/date-range-picker'
 import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
 import {
   AlertCircle,
@@ -69,6 +70,7 @@ type ConveyanceBill = {
   reviewedBy: { fullName: string } | null
   note: string | null
   imageUrl: string | null
+  companions?: Array<{ id?: string; userId: string | null; name: string }>
 }
 
 type ConveyanceRow = {
@@ -86,6 +88,7 @@ type ConveyanceRow = {
   accountsNote: string | null
   note: string | null
   imageUrl: string | null
+  companions?: Array<{ id?: string; userId: string | null; name: string }>
   bills: Array<{
     id: string
     date: string
@@ -200,12 +203,21 @@ const statusBadgeVariant = (status: string) => {
 const modeLabel = (mode: string) =>
   CONVEYANCE_MODES.find((option) => option.value === mode)?.label ?? mode
 
+const parseInputDate = (value: string) => {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+const formatInputDate = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
 interface ConveyanceVerificationModuleProps {
   roleTitle: string
   roleSubtitle?: string
   departmentBadgeText?: string
   initialStatus?: string
   initialViewMode?: 'cheque' | 'list'
+  dateBy?: 'transportation' | 'submitted'
   fullWidth?: boolean
 }
 
@@ -215,9 +227,14 @@ export function ConveyanceVerificationModule({
   departmentBadgeText,
   initialStatus = 'PENDING',
   initialViewMode = 'cheque',
+  dateBy = 'transportation',
   fullWidth = false,
 }: ConveyanceVerificationModuleProps) {
   const [range, setRange] = useState(initialRange)
+  const [pickerRange, setPickerRange] = useState<{ from?: Date; to?: Date }>(() => {
+    const initial = initialRange()
+    return { from: parseInputDate(initial.start), to: parseInputDate(initial.end) }
+  })
   const [receivedBy, setReceivedBy] = useState('ALL')
   const [voucher, setVoucher] = useState('')
   const [status, setStatus] = useState(initialStatus)
@@ -284,11 +301,12 @@ export function ConveyanceVerificationModule({
         view: 'verification',
         startDate: range.start,
         endDate: range.end,
+        ...(dateBy === 'submitted' ? { dateBy: 'submitted' } : {}),
         status,
         ...(receivedBy !== 'ALL' ? { receivedBy } : {}),
         ...(voucher.trim() ? { voucher: voucher.trim() } : {}),
       }),
-    [range, receivedBy, voucher, status],
+    [range, dateBy, receivedBy, voucher, status],
   )
 
   const load = useCallback(async () => {
@@ -334,12 +352,13 @@ export function ConveyanceVerificationModule({
     setWorkingId(request.id)
     setReviewDialog((prev) => ({ ...prev, open: false }))
 
-    // Build payload — include approvedAmount only when PC is approving
+    // Build payload — include approvedAmount when PC or Accounts is approving
+    const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
     const bodyPayload: Record<string, unknown> = {
       status: action,
       accountsNote: note.trim() || undefined,
     }
-    if (action === 'APPROVED' && permissions?.isPc) {
+    if (action === 'APPROVED' && canAdjustApprovedAmount) {
       const parsed = parseFloat(approvedAmount)
       if (!isNaN(parsed) && parsed >= 0) {
         bodyPayload.approvedAmount = parsed
@@ -414,6 +433,7 @@ export function ConveyanceVerificationModule({
         r.clientName.toLowerCase().includes(q) ||
         r.clientLocation.toLowerCase().includes(q) ||
         (r.note ?? '').toLowerCase().includes(q) ||
+        (r.companions ?? []).some((c) => c.name.toLowerCase().includes(q)) ||
         (r.voucherNo && r.voucherNo.toLowerCase().includes(q)) ||
         r.bills.some(
           (b) =>
@@ -625,7 +645,7 @@ export function ConveyanceVerificationModule({
               <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 type="text"
-                placeholder="Search employee, client, route..."
+                placeholder="Search employee, project, client, route..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-8 h-8 text-xs bg-background"
@@ -634,29 +654,29 @@ export function ConveyanceVerificationModule({
           </div>
 
           <div className="grid gap-3 pt-2 border-t sm:grid-cols-2 lg:grid-cols-4">
-            <label className="space-y-1 text-xs font-medium text-muted-foreground">
-              <span>Date From</span>
-              <Input
-                type="date"
-                value={range.start}
-                onChange={(e) =>
-                  setRange((r) => ({ ...r, start: e.target.value }))
-                }
-                className="h-9 text-xs"
+            <div className="space-y-1 text-xs font-medium text-muted-foreground sm:col-span-2">
+              <span>{dateBy === 'submitted' ? 'Submit Date Range' : 'Transportation Date Range'}</span>
+              <DateRangePicker
+                value={pickerRange}
+                onChange={(next) => {
+                  if (!next) {
+                    const reset = initialRange()
+                    setPickerRange({ from: parseInputDate(reset.start), to: parseInputDate(reset.end) })
+                    setRange(reset)
+                    return
+                  }
+                  setPickerRange(next)
+                  if (next.from && next.to) {
+                    setRange({
+                      start: formatInputDate(next.from),
+                      end: formatInputDate(next.to),
+                    })
+                  }
+                }}
+                placeholder={dateBy === 'submitted' ? 'Select submit date range' : 'Select transportation date range'}
+                className="w-full"
               />
-            </label>
-
-            <label className="space-y-1 text-xs font-medium text-muted-foreground">
-              <span>Date To</span>
-              <Input
-                type="date"
-                value={range.end}
-                onChange={(e) =>
-                  setRange((r) => ({ ...r, end: e.target.value }))
-                }
-                className="h-9 text-xs"
-              />
-            </label>
+            </div>
 
             <label className="space-y-1 text-xs font-medium text-muted-foreground">
               <span>Submitted By</span>
@@ -829,7 +849,7 @@ export function ConveyanceVerificationModule({
                           </div>
 
                           <div>
-                            <span className="text-[9px] text-slate-400 uppercase block">CLIENT:</span>
+                            <span className="text-[9px] text-slate-400 uppercase block">PROJECT:</span>
                             <span className="font-semibold text-slate-800 dark:text-zinc-200 text-[11px] truncate block">
                               {req.clientName}
                             </span>
@@ -914,10 +934,10 @@ export function ConveyanceVerificationModule({
                             </div>
                           </div>
 
-                          {/* Client & Site Location */}
+                          {/* Project & Client Name */}
                           <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 text-xs">
                             <span className="font-serif font-bold text-slate-600 dark:text-zinc-400 min-w-[125px] uppercase">
-                              Against Client:
+                              Project & Client:
                             </span>
                             <div className="flex items-center gap-1.5 flex-1 border-b border-dotted border-slate-400 dark:border-zinc-600 pb-0.5">
                               <strong className="text-slate-900 dark:text-zinc-100 font-medium">
@@ -925,7 +945,7 @@ export function ConveyanceVerificationModule({
                               </strong>
                               <span className="text-slate-400">·</span>
                               <span className="text-slate-600 dark:text-zinc-400 flex items-center gap-1">
-                                <MapPin className="h-3 w-3 text-slate-400 shrink-0" />
+                                <User className="h-3 w-3 text-slate-400 shrink-0" />
                                 {req.clientLocation}
                               </span>
                             </div>
@@ -958,6 +978,12 @@ export function ConveyanceVerificationModule({
                         </div>
                       </div>
 
+                      {req.companions && req.companions.length > 0 && (
+                        <div className="rounded border bg-muted/30 px-3 py-2 text-xs">
+                          <strong>Accompanied by:</strong>{' '}
+                          {req.companions.map((c) => (c.userId ? `${c.name} (Member)` : c.name)).join(', ')}
+                        </div>
+                      )}
                       {req.note && <div className="rounded border bg-muted/30 px-3 py-2 text-xs"><strong>Requester narration:</strong> {req.note}</div>}
                       {req.imageUrl && <a href={req.imageUrl} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-2 rounded border bg-background px-2 py-1.5 text-xs text-primary hover:underline"><img src={req.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
 
@@ -1137,7 +1163,7 @@ export function ConveyanceVerificationModule({
                     <th className="py-3 px-3 w-32">Status</th>
                     <th className="py-3 px-3">Voucher Ref</th>
                     <th className="py-3 px-3">Submitted By</th>
-                    <th className="py-3 px-3">Client & Site Location</th>
+                    <th className="py-3 px-3">Project & Client Name</th>
                     <th className="py-3 px-3 text-center w-20">Legs</th>
                     <th className="py-3 px-4 text-right w-28">Total Amount</th>
                     <th className="py-3 px-4 text-right w-44">Verification Action</th>
@@ -1197,7 +1223,7 @@ export function ConveyanceVerificationModule({
                               {req.clientName}
                             </div>
                             <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                              <MapPin className="h-3 w-3 shrink-0" />
+                              <User className="h-3 w-3 shrink-0" />
                               {req.clientLocation}
                             </div>
                           </td>
@@ -1338,6 +1364,12 @@ export function ConveyanceVerificationModule({
                                     <strong>Accounts Note:</strong> {req.accountsNote}
                                   </div>
                                 ) : null}
+                                {req.companions && req.companions.length > 0 && (
+                                  <div className="rounded bg-muted/40 p-2 text-xs">
+                                    <strong>Accompanied by:</strong>{' '}
+                                    {req.companions.map((c) => (c.userId ? `${c.name} (Member)` : c.name)).join(', ')}
+                                  </div>
+                                )}
                                 {req.note && <div className="rounded bg-muted/40 p-2 text-xs"><strong>Requester narration:</strong> {req.note}</div>}
                                 {req.imageUrl && <a href={req.imageUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs text-primary hover:underline"><img src={req.imageUrl} alt="Conveyance attachment" className="h-10 w-14 rounded object-cover" />View attached image</a>}
                                 {/* Prepared vs Approved summary in list expanded row */}
@@ -1385,7 +1417,7 @@ export function ConveyanceVerificationModule({
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b bg-muted/40 text-left font-semibold text-muted-foreground">
-                        <th className="p-3">Bill Date</th>
+                        <th className="p-3">{dateBy === 'submitted' ? 'Submit Date' : 'Bill Date'}</th>
                         <th className="p-3">Trips Count</th>
                         <th className="p-3">Requests</th>
                         <th className="p-3 text-right">Requested</th>
@@ -1512,8 +1544,8 @@ export function ConveyanceVerificationModule({
             </DialogTitle>
             <DialogDescription className="text-xs">
               {reviewDialog.action === 'APPROVED'
-                ? permissions?.isPc
-                  ? 'Review and set the approved amount. If you reduce it, accounts will see both the prepared and approved values with a deduction note.'
+                ? permissions?.isPc || permissions?.isAccounts
+                  ? 'Review and set the approved amount. If you reduce it, both the prepared and approved values will be shown with a deduction note.'
                   : 'Approving will verify this conveyance expense and assign an official voucher ready for Accounts disbursement.'
                 : reviewDialog.action === 'REJECTED'
                 ? 'Are you sure you want to reject this request? The employee will see this request marked as rejected.'
@@ -1530,7 +1562,7 @@ export function ConveyanceVerificationModule({
                 </strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Client / Site:</span>
+                <span className="text-muted-foreground">Project / Client:</span>
                 <span className="text-foreground">
                   {reviewDialog.request.clientName} (
                   {reviewDialog.request.clientLocation})
@@ -1545,8 +1577,8 @@ export function ConveyanceVerificationModule({
             </div>
           )}
 
-          {/* PC-only: Approved Amount Input */}
-          {reviewDialog.action === 'APPROVED' && permissions?.isPc && reviewDialog.request && (
+          {/* PC / Accounts: Approved Amount Input */}
+          {reviewDialog.action === 'APPROVED' && (permissions?.isPc || permissions?.isAccounts) && reviewDialog.request && (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Wallet className="h-3.5 w-3.5 text-emerald-600" />
@@ -1572,7 +1604,7 @@ export function ConveyanceVerificationModule({
                   return (
                     <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
                       <Scissors className="h-3 w-3 shrink-0" />
-                      Deducting {money(deducted)} from prepared amount. Accounts will see this note.
+                      Deducting {money(deducted)} from prepared amount. Both prepared and approved amounts will be recorded.
                     </p>
                   )
                 }
