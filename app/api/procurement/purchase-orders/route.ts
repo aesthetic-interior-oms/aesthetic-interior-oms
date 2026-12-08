@@ -95,6 +95,9 @@ export async function POST(request: NextRequest) {
 
       if (!indent) throw new Error('Indent not found')
       if (indent.purchaseOrder) throw new Error('A Purchase Order already exists for this indent')
+      if (!['FINAL_APPROVED', 'ISSUED'].includes(indent.status)) {
+        throw new Error('Indent must receive final approval from Procurement Leader / Project Coordinator before creating a Purchase Order')
+      }
 
       const prevCount = await tx.purchaseOrder.count({
         where: { poNo: { startsWith: `PO-${year}-` } },

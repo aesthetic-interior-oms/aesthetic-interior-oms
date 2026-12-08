@@ -28,11 +28,15 @@ import {
   Receipt,
   RefreshCw,
   Search,
+  Send,
+  ShieldCheck,
   Trash2,
   CheckCircle2,
+  XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { MaterialStatusBadge } from '@/components/procurement/material-status-badge'
+import { INDENT_STATUSES } from '@/lib/indent-workflow'
 
 type IndentItemRow = {
   id: string
@@ -81,6 +85,17 @@ type IndentRecord = {
     id: string
     fullName: string
   }
+  rejectionReason?: string | null
+  permissions?: {
+    canEdit: boolean
+    canDelete: boolean
+    canSubmitForApproval: boolean
+    canApprove: boolean
+    canFinalApprove: boolean
+    canReject: boolean
+    canCompletePurchase: boolean
+    isHardLocked: boolean
+  }
   purchaseOrder: {
     id: string
     poNo: string
@@ -88,6 +103,25 @@ type IndentRecord = {
     totalAmount: number
   } | null
   items: IndentItemRow[]
+}
+
+function getIndentBadgeClass(status: string): string {
+  switch (status) {
+    case 'DRAFT':
+      return 'bg-slate-100 text-slate-700 border-slate-300'
+    case 'PENDING_APPROVAL':
+      return 'bg-amber-50 text-amber-800 border-amber-300'
+    case 'LEADER_APPROVED':
+      return 'bg-blue-50 text-blue-800 border-blue-300'
+    case 'FINAL_APPROVED':
+      return 'bg-purple-50 text-purple-800 border-purple-300'
+    case 'PURCHASED':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300'
+    case 'CANCELLED':
+      return 'bg-red-50 text-red-700 border-red-300'
+    default:
+      return 'bg-muted text-muted-foreground'
+  }
 }
 
 export default function ProcurementProjectIndentsPage() {
@@ -128,6 +162,9 @@ export default function ProcurementProjectIndentsPage() {
   >([])
   const [verifyNotes, setVerifyNotes] = useState('')
   const [submittingVerify, setSubmittingVerify] = useState(false)
+  const [workflowBusyId, setWorkflowBusyId] = useState<string | null>(null)
+  const [rejectingIndent, setRejectingIndent] = useState<IndentRecord | null>(null)
+  const [rejectionReason, setRejectionReason] = useState('')
 
   const fetchIndents = useCallback(async (isRefresh = false) => {
     try {
@@ -286,6 +323,61 @@ export default function ProcurementProjectIndentsPage() {
       toast.error(error instanceof Error ? error.message : 'Failed to remove product')
     } finally {
       setRemovingItemId(null)
+    }
+  }
+
+  const handleWorkflowAction = async (
+    indent: IndentRecord,
+    action: 'SUBMIT_FOR_APPROVAL' | 'APPROVE' | 'FINAL_APPROVE' | 'REJECT',
+    reason?: string,
+  ) => {
+    setWorkflowBusyId(indent.id)
+    try {
+      const res = await fetch(`/api/procurement/indents/${indent.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          ...(reason ? { rejectionReason: reason } : {}),
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to update indent status')
+      }
+      const msgMap = {
+        SUBMIT_FOR_APPROVAL: `${indent.indentNo} sent to Procurement Leader / Project Coordinator for approval`,
+        APPROVE: `${indent.indentNo} approved (now editable only by Leader / Project Coordinator)`,
+        FINAL_APPROVE: `${indent.indentNo} final approved, locked, and forwarded to Accounts`,
+        REJECT: `${indent.indentNo} returned to Draft for revision`,
+      }
+      toast.success(msgMap[action])
+      setRejectingIndent(null)
+      setRejectionReason('')
+      await fetchIndents(true)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Workflow action failed')
+    } finally {
+      setWorkflowBusyId(null)
+    }
+  }
+
+  const handleDeleteIndent = async (indent: IndentRecord) => {
+    setWorkflowBusyId(indent.id)
+    try {
+      const res = await fetch(`/api/procurement/indents/${indent.id}`, {
+        method: 'DELETE',
+      })
+      const json = await res.json()
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to delete indent')
+      }
+      toast.success(`Indent ${indent.indentNo} deleted`)
+      await fetchIndents(true)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to delete indent')
+    } finally {
+      setWorkflowBusyId(null)
     }
   }
 
@@ -509,55 +601,133 @@ export default function ProcurementProjectIndentsPage() {
                                 <Receipt className="w-3.5 h-3.5 text-primary" />
                                 {indent.indentNo}
                               </span>
-                              <Link
-                                href={`/procurement/billing-center/${indent.requisition.id}`}
-                                className="text-[11px] font-mono text-blue-600 hover:underline"
-                              >
-                                {indent.requisition.requisitionNo}
-                              </Link>
-                              {indent.purchaseOrder && (
-                                <Badge variant="outline" className="text-[10px] font-mono">
-                                  {indent.purchaseOrder.poNo} ({indent.purchaseOrder.status.replace(/_/g, ' ')})
+                                <Link
+                                  href={`/procurement/billing-center/${indent.requisition.id}`}
+                                  className="text-[11px] font-mono text-blue-600 hover:underline"
+                                >
+                                  {indent.requisition.requisitionNo}
+                                </Link>
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] ${getIndentBadgeClass(indent.status)}`}
+                                >
+                                  {INDENT_STATUSES[indent.status as keyof typeof INDENT_STATUSES] ?? indent.status}
                                 </Badge>
+                                {indent.purchaseOrder && (
+                                  <Badge variant="outline" className="text-[10px] font-mono">
+                                    {indent.purchaseOrder.poNo} ({indent.purchaseOrder.status.replace(/_/g, ' ')})
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground mt-0.5">
+                                By <strong>{indent.createdBy.fullName}</strong> on{' '}
+                                {new Date(indent.createdAt).toLocaleDateString('en-GB')} • Primary Supplier:{' '}
+                                <strong className="text-foreground">{indent.vendorName || 'Multiple / Direct'}</strong>
+                              </p>
+                              {indent.rejectionReason && indent.status === 'DRAFT' && (
+                                <p className="text-[11px] text-red-600 mt-1">
+                                  Returned: {indent.rejectionReason}
+                                </p>
                               )}
                             </div>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                              By <strong>{indent.createdBy.fullName}</strong> on{' '}
-                              {new Date(indent.createdAt).toLocaleDateString('en-GB')} • Primary Supplier:{' '}
-                              <strong className="text-foreground">{indent.vendorName || 'Multiple / Direct'}</strong>
-                            </p>
-                          </div>
 
-                          <div className="flex items-center gap-3">
-                            <div className="text-right">
-                              <span className="text-[10px] text-muted-foreground block">Total Indent Amount</span>
-                              <span className="font-mono text-sm font-bold text-foreground">
-                                ৳{Number(indent.total).toLocaleString('en-BD')}
-                              </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="text-right mr-1">
+                                <span className="text-[10px] text-muted-foreground block">Total Indent Amount</span>
+                                <span className="font-mono text-sm font-bold text-foreground">
+                                  ৳{Number(indent.total).toLocaleString('en-BD')}
+                                </span>
+                              </div>
+                              {indent.permissions?.canEdit && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs gap-1"
+                                  onClick={() => openEditModal(indent)}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  Edit
+                                </Button>
+                              )}
+                              {indent.permissions?.canDelete && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={workflowBusyId === indent.id}
+                                  className="h-7 text-xs gap-1 text-destructive border-destructive/30 hover:bg-destructive/10"
+                                  onClick={() => void handleDeleteIndent(indent)}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Delete
+                                </Button>
+                              )}
+                              {indent.permissions?.canSubmitForApproval && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={workflowBusyId === indent.id}
+                                  className="h-7 text-xs gap-1 bg-blue-600 hover:bg-blue-700 text-white"
+                                  onClick={() => void handleWorkflowAction(indent, 'SUBMIT_FOR_APPROVAL')}
+                                >
+                                  <Send className="w-3 h-3" />
+                                  Send for Approval
+                                </Button>
+                              )}
+                              {indent.permissions?.canApprove && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={workflowBusyId === indent.id}
+                                  className="h-7 text-xs gap-1 border-blue-400 text-blue-700 hover:bg-blue-50"
+                                  onClick={() => void handleWorkflowAction(indent, 'APPROVE')}
+                                >
+                                  <ShieldCheck className="w-3 h-3" />
+                                  Approve (Lock Member)
+                                </Button>
+                              )}
+                              {indent.permissions?.canFinalApprove && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={workflowBusyId === indent.id}
+                                  className="h-7 text-xs gap-1 bg-purple-600 hover:bg-purple-700 text-white"
+                                  onClick={() => void handleWorkflowAction(indent, 'FINAL_APPROVE')}
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Final Approve &amp; Send to Accounts
+                                </Button>
+                              )}
+                              {indent.permissions?.canReject && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={workflowBusyId === indent.id}
+                                  className="h-7 text-xs gap-1 text-red-600 border-red-300 hover:bg-red-50"
+                                  onClick={() => {
+                                    setRejectingIndent(indent)
+                                    setRejectionReason('')
+                                  }}
+                                >
+                                  <XCircle className="w-3 h-3" />
+                                  Return
+                                </Button>
+                              )}
+                              {indent.permissions?.canCompletePurchase && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-7 text-xs gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  onClick={() => openVerifyModal(indent)}
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Verify &amp; Complete Purchase
+                                </Button>
+                              )}
                             </div>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-7 text-xs gap-1"
-                              onClick={() => openEditModal(indent)}
-                            >
-                              <Pencil className="w-3 h-3" />
-                              Edit
-                            </Button>
-                            {(!indent.purchaseOrder || indent.purchaseOrder.status === 'APPROVED') &&
-                              indent.items.length > 0 && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                className="h-7 text-xs gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
-                                onClick={() => openVerifyModal(indent)}
-                              >
-                                <CheckCircle2 className="w-3 h-3" />
-                                Verify &amp; Complete Purchase
-                              </Button>
-                            )}
-                          </div>
                         </div>
 
                         <div className="w-full overflow-x-auto">
@@ -612,23 +782,27 @@ export default function ProcurementProjectIndentsPage() {
                                       ৳{Number(row.total).toLocaleString('en-BD')}
                                     </td>
                                     <td className="py-2 px-3 text-center">
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        disabled={removingItemId === row.id}
-                                        title="Remove product from indent"
-                                        className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                        onClick={() =>
-                                          void handleRemoveItem(
-                                            indent.id,
-                                            row.id,
-                                            row.requisitionItem.materialName,
-                                          )
-                                        }
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </Button>
+                                      {indent.permissions?.canEdit ? (
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          disabled={removingItemId === row.id}
+                                          title="Remove product from indent"
+                                          className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                          onClick={() =>
+                                            void handleRemoveItem(
+                                              indent.id,
+                                              row.id,
+                                              row.requisitionItem.materialName,
+                                            )
+                                          }
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </Button>
+                                      ) : (
+                                        <span className="text-[10px] text-muted-foreground">—</span>
+                                      )}
                                     </td>
                                   </tr>
                                 ))
@@ -957,6 +1131,63 @@ export default function ProcurementProjectIndentsPage() {
               disabled={submittingVerify}
             >
               {submittingVerify ? 'Completing...' : 'Complete Purchase Order'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Return / Reject Indent Dialog */}
+      <Dialog
+        open={Boolean(rejectingIndent)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRejectingIndent(null)
+            setRejectionReason('')
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Return Indent {rejectingIndent?.indentNo}</DialogTitle>
+            <DialogDescription>
+              Return this indent to Draft so the Procurement user can revise and resubmit it.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label className="text-xs">Reason for returning</Label>
+            <Textarea
+              rows={3}
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              placeholder="Explain what needs to be corrected..."
+              className="text-xs"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRejectingIndent(null)
+                setRejectionReason('')
+              }}
+              disabled={workflowBusyId === rejectingIndent?.id}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={!rejectionReason.trim() || workflowBusyId === rejectingIndent?.id}
+              onClick={() => {
+                if (rejectingIndent) {
+                  void handleWorkflowAction(rejectingIndent, 'REJECT', rejectionReason.trim())
+                }
+              }}
+            >
+              Return to Draft
             </Button>
           </DialogFooter>
         </DialogContent>

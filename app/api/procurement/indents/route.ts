@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
+import { canAccessIndents, getIndentPermissions, isIndentApprover } from '@/lib/indent-workflow'
 import { hasProcurementRole, isProcurementLeader } from '@/lib/procurement-roles'
 import { Prisma } from '@/generated/prisma/client'
-import { notifyPOLeadVerifiers } from '@/lib/po-notifications'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,21 +13,23 @@ export async function GET(request: Request) {
 
   const roles = auth.actorRoles ?? []
   const departments = auth.actor.userDepartments ?? []
-  if (!hasProcurementRole(roles, departments)) {
-    return NextResponse.json({ error: 'Procurement access required' }, { status: 403 })
+  if (!canAccessIndents(roles, departments)) {
+    return NextResponse.json({ error: 'Procurement or Project Coordinator access required' }, { status: 403 })
   }
 
-  const isLeader = isProcurementLeader(roles, departments)
+  const canSeeAll = isIndentApprover(roles, departments)
 
   const { searchParams } = new URL(request.url)
   const leadId = searchParams.get('leadId')
   const requisitionId = searchParams.get('requisitionId')
+  const status = searchParams.get('status')
 
   const indents = await prisma.materialIndent.findMany({
     where: {
       ...(leadId ? { leadId } : {}),
       ...(requisitionId ? { requisitionId } : {}),
-      ...(isLeader
+      ...(status && status !== 'ALL' ? { status: status as never } : {}),
+      ...(canSeeAll
         ? {}
         : {
             OR: [
@@ -42,9 +44,21 @@ export async function GET(request: Request) {
         select: { id: true, name: true, phone: true, location: true },
       },
       requisition: {
-        select: { id: true, requisitionNo: true, status: true },
+        select: { id: true, requisitionNo: true, status: true, procurementAssigneeId: true },
       },
       createdBy: {
+        select: { id: true, fullName: true },
+      },
+      submittedBy: {
+        select: { id: true, fullName: true },
+      },
+      approvedBy: {
+        select: { id: true, fullName: true },
+      },
+      finalApprovedBy: {
+        select: { id: true, fullName: true },
+      },
+      rejectedBy: {
         select: { id: true, fullName: true },
       },
       purchaseOrder: {
@@ -92,7 +106,27 @@ export async function GET(request: Request) {
     },
   })
 
-  return NextResponse.json({ success: true, data: indents })
+  const enriched = indents.map((indent) => {
+    const isOwnerOrAssignee =
+      indent.createdById === auth.actorUserId ||
+      indent.requisition.procurementAssigneeId === auth.actorUserId
+    return {
+      ...indent,
+      permissions: getIndentPermissions({
+        indentStatus: indent.status,
+        poStatus: indent.purchaseOrder?.status,
+        itemCount: indent.items.length,
+        isApprover: canSeeAll,
+        isOwnerOrAssignee,
+      }),
+    }
+  })
+
+  return NextResponse.json({
+    success: true,
+    actor: { id: auth.actorUserId, isApprover: canSeeAll },
+    data: enriched,
+  })
 }
 
 export async function POST(request: Request) {
@@ -155,6 +189,7 @@ export async function POST(request: Request) {
           indentNo,
           requisitionId: requisition.id,
           leadId: requisition.leadId,
+          status: 'DRAFT',
           vendorName: fallbackVendor,
           transportCost: new Prisma.Decimal(transportCost),
           otherCosts: new Prisma.Decimal(otherCosts),
@@ -166,26 +201,6 @@ export async function POST(request: Request) {
         },
         include: { items: true, purchaseOrder: true },
       })
-
-      // Optionally / automatically create Purchase Order for Accounts review & dispatch
-      if (body.createPurchaseOrder !== false) {
-        const prevPoCount = await tx.purchaseOrder.count({
-          where: { poNo: { startsWith: `PO-${year}-` } },
-        })
-        const poNo = `PO-${year}-${String(prevPoCount + 1).padStart(3, '0')}`
-        await tx.purchaseOrder.create({
-          data: {
-            poNo,
-            indentId: createdIndent.id,
-            leadId: createdIndent.leadId,
-            totalAmount: Number(createdIndent.total),
-            supplierName: fallbackVendor || lineData[0]?.vendorName || null,
-            notes: createdIndent.notes,
-            createdById: auth.actorUserId,
-            status: 'PENDING_LEAD_APPROVAL',
-          },
-        })
-      }
 
       // Mark included requisition items as BILLED (if currently NOTED)
       await tx.materialRequisitionItem.updateMany({
@@ -201,14 +216,6 @@ export async function POST(request: Request) {
     const remainingItems = await prisma.materialRequisitionItem.findMany({ where: { requisitionId: body.requisitionId }, select: { finalQuantity: true, indentItems: { select: { quantity: true } } } })
     const fullyBilled = remainingItems.every((item) => item.indentItems.reduce((sum, row) => sum + Number(row.quantity), 0) >= item.finalQuantity - 0.0001)
     if (fullyBilled) await prisma.materialRequisition.update({ where: { id: body.requisitionId }, data: { status: 'FULFILLED' } })
-    if (indent.purchaseOrder) {
-      await notifyPOLeadVerifiers({
-        leadId: indent.leadId,
-        poNo: indent.purchaseOrder.poNo,
-        totalAmount: Number(indent.purchaseOrder.totalAmount),
-        createdById: auth.actorUserId,
-      })
-    }
     return NextResponse.json({ success: true, data: indent }, { status: 201 })
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Failed to create indent' }, { status: 400 })

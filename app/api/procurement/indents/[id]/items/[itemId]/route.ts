@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
-import { hasProcurementLeaderRole, hasProcurementRole } from '@/lib/procurement-roles'
+import {
+  canAccessIndents,
+  canEditIndent,
+  isIndentApprover,
+  isIndentHardLocked,
+} from '@/lib/indent-workflow'
 import { Prisma } from '@/generated/prisma/client'
 
 export const dynamic = 'force-dynamic'
@@ -20,14 +25,11 @@ export async function DELETE(
 
   const roles = auth.actorRoles ?? []
   const departments = auth.actor.userDepartments ?? []
-  if (!hasProcurementRole(roles, departments)) {
-    return NextResponse.json({ error: 'Procurement access required' }, { status: 403 })
+  if (!canAccessIndents(roles, departments)) {
+    return NextResponse.json({ error: 'Procurement or Project Coordinator access required' }, { status: 403 })
   }
 
-  const isLeader =
-    hasProcurementLeaderRole(roles) ||
-    departments.some((d) => d.toUpperCase() === 'ADMIN') ||
-    roles.some((r) => r.toUpperCase() === 'ADMIN')
+  const isApprover = isIndentApprover(roles, departments)
 
   const { id: indentId, itemId } = await params
 
@@ -47,11 +49,28 @@ export async function DELETE(
         throw new Error('Indent not found')
       }
 
+      const isOwnerOrAssignee =
+        indent.createdById === auth.actorUserId ||
+        indent.requisition.procurementAssigneeId === auth.actorUserId
+
       if (
-        !isLeader &&
-        indent.createdById !== auth.actorUserId &&
-        indent.requisition.procurementAssigneeId !== auth.actorUserId
+        !canEditIndent({
+          indentStatus: indent.status,
+          poStatus: indent.purchaseOrder?.status,
+          isApprover,
+          isOwnerOrAssignee,
+        })
       ) {
+        if (isIndentHardLocked(indent.status, indent.purchaseOrder?.status)) {
+          throw new Error(
+            'This indent has received final approval / been connected to Accounts or purchased and can no longer be edited',
+          )
+        }
+        if (indent.status === 'LEADER_APPROVED' && !isApprover) {
+          throw new Error(
+            'This indent has been approved. Only Procurement Leader or Project Coordinator can edit it',
+          )
+        }
         throw new Error('You do not have permission to modify this indent')
       }
 
