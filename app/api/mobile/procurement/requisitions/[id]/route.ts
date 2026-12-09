@@ -7,11 +7,19 @@ export const dynamic = 'force-dynamic'
 type RouteContext = { params: Promise<{ id: string }> }
 
 export async function GET(request: NextRequest, context: RouteContext) {
+  let reqId = ''
   try {
     const authResult = await requireMobileAuth(request)
-    if (!authResult.ok) return authResult.response
+    if (!authResult.ok) {
+      console.warn('[GET /api/mobile/procurement/requisitions/[id]] Auth failed')
+      return authResult.response
+    }
 
     const { id } = await context.params
+    reqId = id
+    console.info(
+      `[GET /api/mobile/procurement/requisitions/${id}] Fetching for user=${authResult.user.id}`,
+    )
 
     const [requisition, suppliers] = await Promise.all([
       prisma.materialRequisition.findUnique({
@@ -105,11 +113,18 @@ export async function GET(request: NextRequest, context: RouteContext) {
     ])
 
     if (!requisition) {
+      console.warn(
+        `[GET /api/mobile/procurement/requisitions/${reqId}] Not found`,
+      )
       return NextResponse.json(
         { ok: false, error: 'Requisition not found' },
         { status: 404 },
       )
     }
+
+    console.info(
+      `[GET /api/mobile/procurement/requisitions/${reqId}] Success: items=${requisition.items.length}, indents=${requisition.indents.length}, suppliers=${suppliers.length}`,
+    )
 
     return NextResponse.json({
       ok: true,
@@ -119,9 +134,17 @@ export async function GET(request: NextRequest, context: RouteContext) {
       },
     })
   } catch (error) {
-    console.error('[GET /api/mobile/procurement/requisitions/[id]] Error:', error)
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(
+      `[GET /api/mobile/procurement/requisitions/${reqId}] Error:`,
+      error,
+    )
     return NextResponse.json(
-      { ok: false, error: 'Failed to load requisition details' },
+      {
+        ok: false,
+        error: 'Failed to load requisition details',
+        details: message,
+      },
       { status: 500 },
     )
   }
