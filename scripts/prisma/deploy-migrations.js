@@ -25,6 +25,19 @@ function enrichDatabaseUrl(envKey) {
 enrichDatabaseUrl('DATABASE_URL')
 enrichDatabaseUrl('DIRECT_DATABASE_URL')
 
+// If DIRECT_DATABASE_URL is not set and DATABASE_URL uses Neon's PgBouncer pooler,
+// derive the direct Neon endpoint so prisma migrate deploy can acquire advisory locks without P1002.
+if (!process.env.DIRECT_DATABASE_URL && process.env.DATABASE_URL) {
+  try {
+    const u = new URL(process.env.DATABASE_URL)
+    if (u.hostname.includes('-pooler.')) {
+      u.hostname = u.hostname.replace('-pooler.', '.')
+      process.env.DIRECT_DATABASE_URL = u.toString()
+      console.log('[deploy-migrations] Derived DIRECT_DATABASE_URL from Neon pooler URL.')
+    }
+  } catch {}
+}
+
 function sleep(ms) {
   const end = Date.now() + ms
   while (Date.now() < end) {}

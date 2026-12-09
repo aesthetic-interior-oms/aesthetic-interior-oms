@@ -4,10 +4,13 @@ import "dotenv/config";
 import { defineConfig } from "prisma/config";
 
 function getDatasourceUrl(): string | undefined {
-  const raw = process.env["DIRECT_DATABASE_URL"] ?? process.env["DATABASE_URL"];
+  let raw = process.env["DIRECT_DATABASE_URL"] ?? process.env["DATABASE_URL"];
   if (!raw) return undefined;
   try {
     const url = new URL(raw);
+    if (!process.env["DIRECT_DATABASE_URL"] && url.hostname.includes("-pooler.")) {
+      url.hostname = url.hostname.replace("-pooler.", ".");
+    }
     if (!url.searchParams.has("connect_timeout")) {
       url.searchParams.set("connect_timeout", "30");
     }
