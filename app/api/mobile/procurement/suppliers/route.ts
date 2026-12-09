@@ -45,3 +45,51 @@ export async function GET(request: NextRequest) {
     )
   }
 }
+
+export async function POST(request: NextRequest) {
+  try {
+    const authResult = await requireMobileAuth(request)
+    if (!authResult.ok) return authResult.response
+
+    const body = await request.json()
+    const name = typeof body?.name === 'string' ? body.name.trim() : ''
+    if (!name) {
+      return NextResponse.json(
+        { ok: false, error: 'Contact person or trade name is required' },
+        { status: 400 },
+      )
+    }
+
+    const trimOrNull = (val: unknown): string | null =>
+      typeof val === 'string' && val.trim().length > 0 ? val.trim() : null
+
+    const count = await prisma.supplier.count()
+    const randSuffix = Math.random().toString(36).substring(2, 5).toUpperCase()
+    const supplierCode = `SUP-${(count + 1).toString().padStart(4, '0')}-${randSuffix}`
+
+    const supplier = await prisma.supplier.create({
+      data: {
+        supplierCode,
+        name,
+        companyName: trimOrNull(body?.companyName),
+        phone: trimOrNull(body?.phone),
+        email: trimOrNull(body?.email),
+        address: trimOrNull(body?.address),
+        supplyCategory: trimOrNull(body?.supplyCategory),
+        bankName: trimOrNull(body?.bankName),
+        bankAccountNumber: trimOrNull(body?.bankAccountNumber),
+        routingNumber: trimOrNull(body?.routingNumber),
+        notes: trimOrNull(body?.notes),
+        status: 'ACTIVE',
+      },
+    })
+
+    return NextResponse.json({ ok: true, data: supplier }, { status: 201 })
+  } catch (error) {
+    console.error('[POST /api/mobile/procurement/suppliers] Error:', error)
+    return NextResponse.json(
+      { ok: false, error: 'Failed to create supplier' },
+      { status: 500 },
+    )
+  }
+}
