@@ -21,12 +21,15 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileCheck2,
   Loader2,
   MapPin,
   Receipt,
   RefreshCw,
   Search,
   ShieldCheck,
+  ShoppingCart,
+  TrendingUp,
   User,
   XCircle,
 } from 'lucide-react'
@@ -223,122 +226,130 @@ export function POApprovalQueue({
   }
 
   return (
-    <div className="flex flex-col gap-6 p-4 md:p-8 max-w-7xl mx-auto w-full">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-primary" />
-            {title}
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">{subtitle}</p>
-        </div>
+    <div className="mx-auto flex w-full max-w-none flex-col gap-5 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+      <section className="relative overflow-hidden rounded-2xl border bg-card shadow-sm">
+        <div className="absolute inset-y-0 left-0 w-1 bg-primary" />
+        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="flex items-start gap-4">
+            <div className="hidden size-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary sm:flex">
+              <ShieldCheck className="size-6" />
+            </div>
+            <div>
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider">
+                  <span className="size-1.5 rounded-full bg-primary" />
+                  Project Coordinator · Procurement
+                </Badge>
+                <span className="text-xs text-muted-foreground">{counts.total} purchase orders in queue</span>
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{title}</h1>
+              <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{subtitle}</p>
+            </div>
+          </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9 text-xs gap-1.5 self-start sm:self-auto"
-          onClick={() => void fetchOrders(true)}
-          disabled={refreshing}
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
-      </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 shrink-0 gap-2 self-start rounded-lg px-4 sm:self-center"
+            onClick={() => void fetchOrders(true)}
+            disabled={refreshing}
+          >
+            <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+            Refresh queue
+          </Button>
+        </div>
+      </section>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Card
-          className={`cursor-pointer transition-colors ${statusFilter === 'PENDING_LEAD_APPROVAL' ? 'border-amber-500 bg-amber-50/40 dark:bg-amber-950/20' : ''}`}
-          onClick={() => setStatusFilter('PENDING_LEAD_APPROVAL')}
-        >
-          <CardContent className="p-3.5">
-            <p className="text-[11px] text-muted-foreground font-medium">Awaiting Verification</p>
-            <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-0.5">
-              {counts.pendingLead}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card
-          className={`cursor-pointer transition-colors ${statusFilter === 'PENDING_ACCOUNTS_APPROVAL' ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/20' : ''}`}
-          onClick={() => setStatusFilter('PENDING_ACCOUNTS_APPROVAL')}
-        >
-          <CardContent className="p-3.5">
-            <p className="text-[11px] text-muted-foreground font-medium">Forwarded to Accounts</p>
-            <p className="text-2xl font-bold text-blue-600 dark:text-blue-400 mt-0.5">
-              {counts.pendingAccounts}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card
-          className={`cursor-pointer transition-colors ${statusFilter === 'APPROVED' ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20' : ''}`}
-          onClick={() => setStatusFilter('APPROVED')}
-        >
-          <CardContent className="p-3.5">
-            <p className="text-[11px] text-muted-foreground font-medium">Accounts Approved</p>
-            <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-              {counts.approved}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card
-          className={`cursor-pointer transition-colors ${statusFilter === 'FULFILLED' ? 'border-primary bg-primary/5' : ''}`}
-          onClick={() => setStatusFilter('FULFILLED')}
-        >
-          <CardContent className="p-3.5">
-            <p className="text-[11px] text-muted-foreground font-medium">Fulfilled / Purchased</p>
-            <p className="text-2xl font-bold mt-0.5">{counts.fulfilled}</p>
-          </CardContent>
-        </Card>
-
-        <Card
-          className={`cursor-pointer transition-colors ${statusFilter === 'REJECTED' ? 'border-destructive bg-destructive/5' : ''}`}
-          onClick={() => setStatusFilter('REJECTED')}
-        >
-          <CardContent className="p-3.5">
-            <p className="text-[11px] text-muted-foreground font-medium">Rejected</p>
-            <p className="text-2xl font-bold text-destructive mt-0.5">{counts.rejected}</p>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        {[
+          { key: 'PENDING_LEAD_APPROVAL', label: 'Awaiting Verification', value: counts.pendingLead, icon: Clock, tone: 'amber' },
+          { key: 'PENDING_ACCOUNTS_APPROVAL', label: 'Forwarded to Accounts', value: counts.pendingAccounts, icon: FileCheck2, tone: 'blue' },
+          { key: 'APPROVED', label: 'Accounts Approved', value: counts.approved, icon: CheckCircle2, tone: 'emerald' },
+          { key: 'FULFILLED', label: 'Fulfilled / Purchased', value: counts.fulfilled, icon: ShoppingCart, tone: 'primary' },
+          { key: 'REJECTED', label: 'Rejected', value: counts.rejected, icon: XCircle, tone: 'red' },
+        ].map((stat) => {
+          const Icon = stat.icon
+          const selected = statusFilter === stat.key
+          const colors = {
+            amber: 'text-amber-600 bg-amber-500/10 dark:text-amber-400',
+            blue: 'text-blue-600 bg-blue-500/10 dark:text-blue-400',
+            emerald: 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400',
+            primary: 'text-primary bg-primary/10',
+            red: 'text-destructive bg-destructive/10',
+          }[stat.tone]
+          return (
+            <button
+              key={stat.key}
+              type="button"
+              onClick={() => setStatusFilter(stat.key)}
+              aria-pressed={selected}
+              className={`rounded-xl text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${selected ? 'ring-2 ring-primary/60' : ''}`}
+            >
+              <Card className={`h-full border-border/70 shadow-sm transition-colors hover:border-primary/40 ${selected ? 'bg-primary/[0.035]' : ''}`}>
+                <CardContent className="flex items-center justify-between gap-3 p-4 sm:p-5">
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground">{stat.label}</p>
+                    <p className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{stat.value}</p>
+                    <p className="mt-1 text-[10px] text-muted-foreground">Click to filter</p>
+                  </div>
+                  <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${colors}`}>
+                    <Icon className="size-5" />
+                  </span>
+                </CardContent>
+              </Card>
+            </button>
+          )
+        })}
       </div>
 
       {/* Filter & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { key: 'PENDING_LEAD_APPROVAL', label: 'Pending Verification' },
-            { key: 'PENDING_ACCOUNTS_APPROVAL', label: 'With Accounts' },
-            { key: 'APPROVED', label: 'Approved' },
-            { key: 'FULFILLED', label: 'Fulfilled' },
-            { key: 'REJECTED', label: 'Rejected' },
-            { key: 'ALL', label: 'All' },
-          ].map((tab) => (
-            <Button
-              key={tab.key}
-              type="button"
-              size="sm"
-              variant={statusFilter === tab.key ? 'default' : 'outline'}
-              className="h-8 text-xs"
-              onClick={() => setStatusFilter(tab.key)}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </div>
+      <section className="rounded-xl border bg-card p-3 shadow-sm sm:p-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="hidden size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground sm:flex">
+              <TrendingUp className="size-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">Purchase order register</p>
+              <p className="text-xs text-muted-foreground">Review items and move orders through approval.</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'PENDING_LEAD_APPROVAL', label: 'Pending Verification' },
+                { key: 'PENDING_ACCOUNTS_APPROVAL', label: 'With Accounts' },
+                { key: 'APPROVED', label: 'Approved' },
+                { key: 'FULFILLED', label: 'Fulfilled' },
+                { key: 'REJECTED', label: 'Rejected' },
+                { key: 'ALL', label: 'All' },
+              ].map((tab) => (
+                <Button
+                  key={tab.key}
+                  type="button"
+                  size="sm"
+                  variant={statusFilter === tab.key ? 'default' : 'outline'}
+                  className="h-8 text-xs"
+                  onClick={() => setStatusFilter(tab.key)}
+                >
+                  {tab.label}
+                </Button>
+              ))}
+            </div>
 
-        <div className="relative sm:w-72">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search PO, indent, project, supplier..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8 h-8 text-xs"
-          />
+            <div className="relative w-full sm:w-80 xl:w-96">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Search PO, indent, project, supplier..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-10 rounded-lg pl-9 text-sm"
+              />
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
 
       {/* PO List */}
       {loading ? (
@@ -359,12 +370,12 @@ export function POApprovalQueue({
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2">
           {filteredOrders.map((po) => {
             const isBusy = busyId === po.id
             return (
-              <Card key={po.id} className="overflow-hidden border-border">
-                <CardHeader className="p-4 pb-3 bg-muted/25 border-b">
+              <Card key={po.id} className="overflow-hidden rounded-xl border-border/70 shadow-sm transition-shadow hover:shadow-md">
+                <CardHeader className="border-b bg-muted/20 p-4 pb-3 lg:p-5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
