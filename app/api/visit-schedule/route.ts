@@ -153,6 +153,8 @@ export async function GET(request: NextRequest) {
             name: true,
             phone: true,
             location: true,
+            stage: true,
+            subStatus: true,
             assignments: {
               where: {
                 department: {

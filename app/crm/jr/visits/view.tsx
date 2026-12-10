@@ -62,6 +62,11 @@ import { cn } from '@/lib/utils'
 import { hasVisitTeamLeadershipRole } from '@/lib/visit-team-roles'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import {
+  VisitsExcelTable,
+  type ExcelTeamMember,
+  type ExcelVisitRecord,
+} from '@/components/crm/shared/visits-excel-table'
+import {
   budgetRangeOptions,
   clientMoodOptions,
   clientPersonalityOptions,
@@ -91,6 +96,8 @@ type VisitRecord = {
     name: string
     phone: string
     location: string | null
+    stage?: string | null
+    subStatus?: string | null
     assignments?: Array<{
       id: string
       department: string
@@ -242,7 +249,7 @@ export function VisitsPageView({
   visitTeamView = false,
 }: VisitsPageProps) {
   const router = useRouter()
-  const [activeTab, setActiveTab] = useState(() => (visitTeamView ? 'list' : 'calendar'))
+  const [activeTab, setActiveTab] = useState('list')
   const [currentDate, setCurrentDate] = useState(() => new Date())
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [visits, setVisits] = useState<VisitRecord[]>([])
@@ -254,7 +261,9 @@ export function VisitsPageView({
   const [actorDepartments, setActorDepartments] = useState<Set<string>>(new Set())
   const [isAdminActor, setIsAdminActor] = useState(false)
   const [isJrCrmActor, setIsJrCrmActor] = useState(false)
+  const [isVisitDepartmentActor, setIsVisitDepartmentActor] = useState(false)
   const [isVisitTeamLeaderActor, setIsVisitTeamLeaderActor] = useState(false)
+  const [inlineVisitMembers, setInlineVisitMembers] = useState<ExcelTeamMember[]>([])
   const canEditVisit = isAdminActor || isJrCrmActor
   const [requestOpen, setRequestOpen] = useState(false)
   const [requestVisitId, setRequestVisitId] = useState('')
@@ -321,7 +330,7 @@ export function VisitsPageView({
   const [listMemberFilter, setListMemberFilter] = useState('ALL')
   const [srCrmFilter, setSrCrmFilter] = useState('ALL')
   const [visitTypeFilter, setVisitTypeFilter] = useState('ALL')
-  const [listViewMode, setListViewMode] = useState<'table' | 'card'>(() => (visitTeamView ? 'card' : 'table'))
+  const [listViewMode, setListViewMode] = useState<'table' | 'card'>('table')
   const listDetailsRef = useRef<HTMLDivElement | null>(null)
 
   const formatLocalDateKey = (date: Date) => {
@@ -456,12 +465,36 @@ export function VisitsPageView({
           : []
         setIsAdminActor(departments.includes('ADMIN') || roleNames.some((r) => r.toUpperCase() === 'ADMIN'))
         setIsJrCrmActor(departments.includes('JR_CRM') || roleNames.some((r) => r.toUpperCase() === 'JR_CRM'))
+        setIsVisitDepartmentActor(
+          departments.includes('VISIT_TEAM') || departments.includes('SPECIALIST_DESIGN_CONSULTANTS'),
+        )
         setIsVisitTeamLeaderActor(hasVisitTeamLeadershipRole(roleNames))
       })
       .catch((error) => {
         console.error('Error loading current user:', error)
       })
   }, [])
+
+  useEffect(() => {
+    if (!isAdminActor && !isJrCrmActor && !isVisitDepartmentActor) return
+    let cancelled = false
+    fetch('/api/department/available/VISIT_TEAM', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((payload) => {
+        if (cancelled || !payload?.success || !Array.isArray(payload.users)) return
+        setInlineVisitMembers(
+          payload.users.map((member: VisitTeamMember) => ({
+            id: member.id,
+            fullName: member.fullName,
+            email: member.email,
+          })),
+        )
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isAdminActor, isJrCrmActor, isVisitDepartmentActor])
 
   useEffect(() => {
     let cancelled = false
@@ -2188,7 +2221,6 @@ export function VisitsPageView({
               </Button>
               ) : null}
               <p className="text-xs text-muted-foreground">Showing {filteredListVisits.length} visits</p>
-              {!visitTeamView ? (
               <div className="hidden md:flex items-center gap-1 rounded-lg border border-border bg-card p-0.5">
                 <Button
                   type="button"
@@ -2207,142 +2239,60 @@ export function VisitsPageView({
                   Card View
                 </Button>
               </div>
-              ) : null}
             </div>
 
             <div className="rounded-lg border border-border bg-card overflow-hidden">
               <div className="flex items-center justify-between border-b border-border bg-muted px-4 py-3">
                 <div>
                   <p className="text-sm font-medium text-foreground">{listFilterLabel}</p>
-                  <p className="text-xs text-muted-foreground">Showing {filteredListVisits.length} visits</p>
+                  <p className="text-xs text-muted-foreground">
+                    Showing {filteredListVisits.length} visits
+                    {listViewMode === 'table'
+                      ? ' • Click any cell to edit inline (Tab / Enter to save)'
+                      : ''}
+                  </p>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => setListFilter('ALL')}>
                   Show all
                 </Button>
               </div>
-              {!visitTeamView && listViewMode === 'table' ? (
-                <Table className="min-w-[1000px]">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Lead</TableHead>
-                      <TableHead>Scheduled</TableHead>
-                      <TableHead>Location</TableHead>
-                      <TableHead>Assigned Team</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Role</TableHead>
-                      <TableHead className="text-right">Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {loading ? (
-                      Array.from({ length: 6 }).map((_, idx) => (
-                        <TableRow key={idx}>
-                          <TableCell className="h-12 bg-muted/50" />
-                          <TableCell className="h-12 bg-muted/50" />
-                          <TableCell className="h-12 bg-muted/50" />
-                          <TableCell className="h-12 bg-muted/50" />
-                          <TableCell className="h-12 bg-muted/50" />
-                          <TableCell className="h-12 bg-muted/50" />
-                          <TableCell className="h-12 bg-muted/50" />
-                        </TableRow>
-                      ))
-                    ) : filteredListVisits.length > 0 ? (
-                      filteredListVisits.map((visit) => {
-                        const leadHref = `${leadHrefPrefix}/${visit.lead.id}`
-                        const role = getVisitRole(visit)
-                        const teamMembers = getVisitTeamMembers(visit)
-                        const srCrmName = getSeniorCrmAssignment(visit)?.user?.fullName || 'Unassigned'
-                        return (
-                          <TableRow key={visit.id}>
-                            <TableCell className="max-w-[220px]">
-                              <div className="min-w-0">
-                                <p className="font-semibold text-foreground truncate">{visit.lead?.name || 'Unknown Lead'}</p>
-                                <p className="text-xs text-muted-foreground truncate">{visit.lead?.phone || 'No phone'}</p>
-                                <p className="text-xs text-muted-foreground truncate">SR CRM: {srCrmName}</p>
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="space-y-1">
-                                <p className="font-medium text-foreground">
-                                  {new Date(visit.scheduledAt).toLocaleDateString('en-US', {
-                                    month: 'short',
-                                    day: 'numeric',
-                                    year: 'numeric',
-                                  })}
-                                </p>
-                                <p className="text-xs text-muted-foreground">
-                                  {new Date(visit.scheduledAt).toLocaleTimeString('en-US', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}
-                                </p>
-                              </div>
-                            </TableCell>
-                            <TableCell className="max-w-[220px]">
-                              <div className="min-w-0">
-                                <p className="truncate">{getVisitAddress(visit)}</p>
-                              </div>
-                            </TableCell>
-                            <TableCell className="max-w-[240px]">
-                              <div className="space-y-1 text-sm">
-                                {teamMembers.length > 0 ? (
-                                  teamMembers.map((member) => (
-                                    <p
-                                      key={`${member.role}-${member.id}`}
-                                      className={cn(
-                                        'truncate',
-                                        member.role === 'LEAD'
-                                          ? 'font-bold text-foreground'
-                                          : 'text-xs text-muted-foreground',
-                                      )}
-                                    >
-                                      {member.role === 'LEAD' ? 'Lead: ' : 'Support: '}
-                                      {member.name}
-                                    </p>
-                                  ))
-                                ) : (
-                                  <p className="text-muted-foreground">Unassigned</p>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <span
-                                className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${
-                                  statusColors[visit.status] ?? 'bg-muted text-foreground'
-                                }`}
-                              >
-                                {formatVisitStatus(visit.status)}
-                              </span>
-                            </TableCell>
-                            <TableCell>
-                              <span className="text-sm font-medium text-foreground capitalize">
-                                {role === 'LEAD' ? 'Leading' : role === 'SUPPORT' ? 'Supporting' : 'None'}
-                              </span>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex justify-end gap-2">
-                                {canEditVisit ? (
-                                  <Button size="sm" variant="outline" onClick={() => openEditDialog(visit)}>
-                                    Edit Visit
-                                  </Button>
-                                ) : null}
-                                <Button size="sm" variant="outline" asChild>
-                                  <Link href={leadHref}>View</Link>
-                                </Button>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        )
-                      })
-                    ) : (
-                      <TableRow>
-                        <TableCell colSpan={7} className="p-4 text-center text-sm text-muted-foreground">
-                          No visits found for this filter.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
+              {listViewMode === 'table' ? (
+                <VisitsExcelTable
+                  visits={filteredListVisits as unknown as ExcelVisitRecord[]}
+                  loading={loading}
+                  leadHrefPrefix={leadHrefPrefix}
+                  isAdmin={isAdminActor}
+                  isJrCrm={isJrCrmActor}
+                  isVisitDepartment={isVisitDepartmentActor}
+                  visitMembers={inlineVisitMembers}
+                  projectStatusOptions={projectStatusOptions}
+                  canOpenEditDialog={canEditVisit}
+                  onOpenEditDialog={(excelVisit) => {
+                    const matched = visits.find((v) => v.id === excelVisit.id)
+                    if (matched) openEditDialog(matched)
+                  }}
+                  onVisitUpdated={(visitId, updatedFields) => {
+                    setVisits((prev) => {
+                      const next = prev.map((v) =>
+                        v.id === visitId
+                          ? {
+                              ...v,
+                              ...updatedFields,
+                              lead: {
+                                ...v.lead,
+                                ...(updatedFields.lead ?? {}),
+                              },
+                            }
+                          : v,
+                      )
+                      visitsCacheByScope[visitScope || 'default'] = {
+                        data: next,
+                        savedAt: Date.now(),
+                      }
+                      return next
+                    })
+                  }}
+                />
               ) : (
                 <div className="p-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                   {loading ? (
