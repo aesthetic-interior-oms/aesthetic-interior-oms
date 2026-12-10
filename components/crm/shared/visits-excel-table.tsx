@@ -404,11 +404,11 @@ export function VisitsExcelTable({
   const projectStatusLabelMap = new Map(projectStatusOptions.map((o) => [o.value, o.label]))
 
   return (
-    <div className="overflow-x-auto">
-      <Table className="min-w-[1490px] border-collapse text-xs">
+    <div className="w-full overflow-x-auto touch-pan-x">
+      <Table className="w-full min-w-[1490px] border-collapse text-xs">
         <TableHeader>
           <TableRow className="bg-muted/70 hover:bg-muted/70">
-            <TableHead className="border-r border-border/60 font-semibold w-[170px]">Client Name</TableHead>
+            <TableHead className="sticky left-0 z-20 bg-muted/95 backdrop-blur-sm border-r border-border/60 font-semibold w-[170px] min-w-[150px]">Client Name</TableHead>
             <TableHead className="border-r border-border/60 font-semibold w-[130px]">Phone</TableHead>
             <TableHead className="border-r border-border/60 font-semibold w-[175px]">Scheduled</TableHead>
             <TableHead className="border-r border-border/60 font-semibold w-[180px]">Location</TableHead>
@@ -480,7 +480,15 @@ export function VisitsExcelTable({
                 >
                   {/* Client Name */}
                   <TableCell
-                    className={cellBaseClass}
+                    className={cn(
+                      cellBaseClass,
+                      'sticky left-0 z-10',
+                      followUpDue
+                        ? 'bg-amber-50 dark:bg-amber-950/80'
+                        : isPotential
+                          ? 'bg-violet-50/95 dark:bg-violet-950/60'
+                          : 'bg-card',
+                    )}
                     title={rowEditable ? 'Click to edit client name' : permission.reason}
                     onClick={() => !isEditing('clientName') && startEditing(visit, 'clientName')}
                   >

@@ -1564,7 +1564,7 @@ export function VisitsPageView({
         title={pageTitle}
         subtitle={pageSubtitle}
       />
-      <main className="mx-auto w-full max-w-[1440px] overflow-x-hidden px-4 py-4 sm:px-6 sm:py-6 space-y-5 sm:space-y-6">
+      <main className="w-full max-w-none overflow-x-hidden px-2.5 py-3 sm:px-4 sm:py-5 lg:px-6 space-y-4 sm:space-y-6">
         {showScheduleButton ? (
           <div className="flex items-center justify-end">
             <Button className="gap-2">
@@ -2267,7 +2267,7 @@ export function VisitsPageView({
               </Button>
               ) : null}
               <p className="text-xs text-muted-foreground">Showing {filteredListVisits.length} visits</p>
-              <div className="hidden md:flex items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+              <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-0.5">
                 <Button
                   type="button"
                   size="sm"
