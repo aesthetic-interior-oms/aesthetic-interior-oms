@@ -381,3 +381,101 @@ export async function checkAndSendLeaderboardRankChanges(): Promise<{
     return { notifiedCount: 0 }
   }
 }
+
+/**
+ * Triggers follow-up notifications for POTENTIAL visits whose follow-up date
+ * has arrived (today or earlier). Notifies visit creator, assignee, and admins.
+ */
+export async function checkPotentialVisitFollowUpNotifications(targetUserId?: string): Promise<{
+  notifiedCount: number
+}> {
+  const endOfToday = new Date()
+  endOfToday.setHours(23, 59, 59, 999)
+
+  const duePotentialVisits = await prisma.visit.findMany({
+    where: {
+      status: VisitStatus.POTENTIAL,
+      potentialFollowUpAt: { lte: endOfToday },
+    },
+    select: {
+      id: true,
+      leadId: true,
+      createdById: true,
+      assignedToId: true,
+      potentialFollowUpAt: true,
+      location: true,
+      lead: {
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+        },
+      },
+    },
+    take: 100,
+  })
+
+  if (duePotentialVisits.length === 0) {
+    return { notifiedCount: 0 }
+  }
+
+  const adminUsers = await prisma.user.findMany({
+    where: {
+      isActive: true,
+      userDepartments: {
+        some: { department: { name: 'ADMIN' } },
+      },
+    },
+    select: { id: true },
+  })
+  const adminIds = adminUsers.map((u) => u.id)
+
+  let notifiedCount = 0
+
+  for (const visit of duePotentialVisits) {
+    const recipientIds = new Set<string>(adminIds)
+    if (visit.createdById) recipientIds.add(visit.createdById)
+    if (visit.assignedToId) recipientIds.add(visit.assignedToId)
+
+    for (const uId of recipientIds) {
+      if (targetUserId && uId !== targetUserId) continue
+
+      const existing = await prisma.notification.findUnique({
+        where: {
+          userId_visitId_type: {
+            userId: uId,
+            visitId: visit.id,
+            type: NotificationType.VISIT_POTENTIAL_FOLLOWUP,
+          },
+        },
+      })
+
+      if (!existing) {
+        const title = `Potential Visit Follow-up Due: ${visit.lead.name}`
+        const body = `Call ${visit.lead.name}${visit.lead.phone ? ` (${visit.lead.phone})` : ''} today to confirm the rescheduled visit date.`
+
+        await prisma.notification.create({
+          data: {
+            userId: uId,
+            leadId: visit.leadId,
+            visitId: visit.id,
+            type: NotificationType.VISIT_POTENTIAL_FOLLOWUP,
+            title,
+            message: body,
+            scheduledFor: visit.potentialFollowUpAt,
+          },
+        })
+
+        await sendPushToUser(uId, title, body, {
+          type: 'VISIT_POTENTIAL_FOLLOWUP',
+          visitId: visit.id,
+          leadId: visit.leadId,
+        }).catch(() => {})
+
+        notifiedCount++
+      }
+    }
+  }
+
+  return { notifiedCount }
+}

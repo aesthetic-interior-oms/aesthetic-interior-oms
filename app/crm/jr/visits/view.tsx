@@ -81,6 +81,7 @@ type VisitRecord = {
   id: string
   leadId: string
   scheduledAt: string
+  potentialFollowUpAt?: string | null
   location: string
   visitType?: string | null
   visitFee: number | null
@@ -201,6 +202,8 @@ const statusColors: Record<string, string> = {
   CANCELLED: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
   rescheduled: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200',
   RESCHEDULED: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200',
+  potential: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200',
+  POTENTIAL: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200',
 }
 
 const formatVisitStatus = (status: string) => (status === 'SCHEDULED' ? 'PENDING' : status)
@@ -322,8 +325,9 @@ export function VisitsPageView({
   const [editError, setEditError] = useState<string | null>(null)
   const [editSaving, setEditSaving] = useState(false)
   const [listFilter, setListFilter] = useState<
-    'ALL' | 'SCHEDULED' | 'COMPLETED' | 'RESCHEDULED' | 'CANCELLED' | 'LEAD' | 'SUPPORT'
+    'ALL' | 'SCHEDULED' | 'COMPLETED' | 'RESCHEDULED' | 'POTENTIAL' | 'CANCELLED' | 'LEAD' | 'SUPPORT'
   >('ALL')
+  const [highlightVisitId, setHighlightVisitId] = useState<string | null>(null)
   const [listDateFrom, setListDateFrom] = useState('')
   const [listDateTo, setListDateTo] = useState('')
   const [listDateRange, setListDateRange] = useState<DateRange | undefined>(undefined)
@@ -443,6 +447,17 @@ export function VisitsPageView({
 
     loadVisits()
   }, [visitScope])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const target = params.get('highlightVisit')
+    if (target) {
+      setHighlightVisitId(target)
+      setActiveTab('list')
+      setListViewMode('table')
+    }
+  }, [])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -791,10 +806,39 @@ export function VisitsPageView({
     [listDateMemberFilteredVisits, currentUserId],
   )
   const filteredListVisits = useMemo(() => {
-    if (listFilter === 'ALL') return listDateMemberFilteredVisits
-    if (listFilter === 'LEAD') return leadRoleVisits
-    if (listFilter === 'SUPPORT') return supportRoleVisits
-    return listDateMemberFilteredVisits.filter((visit) => visit.status === listFilter)
+    const base =
+      listFilter === 'ALL'
+        ? listDateMemberFilteredVisits
+        : listFilter === 'LEAD'
+          ? leadRoleVisits
+          : listFilter === 'SUPPORT'
+            ? supportRoleVisits
+            : listDateMemberFilteredVisits.filter((visit) => visit.status === listFilter)
+
+    const endOfToday = new Date()
+    endOfToday.setHours(23, 59, 59, 999)
+    const endOfTodayMs = endOfToday.getTime()
+
+    const getPriority = (visit: VisitRecord) => {
+      if (visit.status !== 'POTENTIAL') return 2
+      if (visit.potentialFollowUpAt) {
+        const ts = new Date(visit.potentialFollowUpAt).getTime()
+        if (!Number.isNaN(ts) && ts <= endOfTodayMs) return 0 // Due / overdue Potential first
+      }
+      return 1 // Other Potential visits next
+    }
+
+    return [...base].sort((a, b) => {
+      const pa = getPriority(a)
+      const pb = getPriority(b)
+      if (pa !== pb) return pa - pb
+      if (pa === 0 || pa === 1) {
+        const fa = a.potentialFollowUpAt ? new Date(a.potentialFollowUpAt).getTime() : Number.MAX_SAFE_INTEGER
+        const fb = b.potentialFollowUpAt ? new Date(b.potentialFollowUpAt).getTime() : Number.MAX_SAFE_INTEGER
+        if (fa !== fb) return fa - fb
+      }
+      return 0
+    })
   }, [listDateMemberFilteredVisits, listFilter, leadRoleVisits, supportRoleVisits])
   const listFilterLabel = useMemo(() => {
     if (listFilter === 'ALL') return 'All Visits'
@@ -2179,6 +2223,7 @@ export function VisitsPageView({
                 <PopoverContent className="w-48 p-1">
                   {[
                     ['ALL', 'All'],
+                    ['POTENTIAL', 'Potential'],
                     ['COMPLETED', 'Completed'],
                     ['RESCHEDULED', 'Rescheduled'],
                     ['CANCELLED', 'Cancelled'],
@@ -2196,6 +2241,7 @@ export function VisitsPageView({
                             | 'SCHEDULED'
                             | 'COMPLETED'
                             | 'RESCHEDULED'
+                            | 'POTENTIAL'
                             | 'CANCELLED'
                             | 'LEAD'
                             | 'SUPPORT',
@@ -2266,6 +2312,7 @@ export function VisitsPageView({
                   isVisitDepartment={isVisitDepartmentActor}
                   visitMembers={inlineVisitMembers}
                   projectStatusOptions={projectStatusOptions}
+                  highlightVisitId={highlightVisitId}
                   canOpenEditDialog={canEditVisit}
                   onOpenEditDialog={(excelVisit) => {
                     const matched = visits.find((v) => v.id === excelVisit.id)

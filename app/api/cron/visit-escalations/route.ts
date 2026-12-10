@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   checkIncompleteVisitEscalations,
   checkAndSendLeaderboardRankChanges,
+  checkPotentialVisitFollowUpNotifications,
 } from '@/lib/visit-notifications'
 
 export const dynamic = 'force-dynamic'
@@ -22,12 +23,14 @@ export async function GET(request: NextRequest) {
 
     const escalations = await checkIncompleteVisitEscalations()
     const leaderboard = await checkAndSendLeaderboardRankChanges()
+    const potentialFollowUps = await checkPotentialVisitFollowUpNotifications()
 
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
       escalations,
       leaderboard,
+      potentialFollowUps,
     })
   } catch (error) {
     console.error('[cron/visit-escalations] Error:', error)

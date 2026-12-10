@@ -1,0 +1,8 @@
+-- AlterEnum
+ALTER TYPE "VisitStatus" ADD VALUE IF NOT EXISTS 'POTENTIAL';
+
+-- AlterEnum
+ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'VISIT_POTENTIAL_FOLLOWUP';
+
+-- AlterTable
+ALTER TABLE "Visit" ADD COLUMN IF NOT EXISTS "potentialFollowUpAt" TIMESTAMP(3);

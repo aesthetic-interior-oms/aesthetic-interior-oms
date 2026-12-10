@@ -5,6 +5,7 @@ import {
   ActivityType,
   LeadStage,
   LeadSubStatus,
+  NotificationType,
   Prisma,
   ProjectStatus,
   VisitStatus,
@@ -21,6 +22,7 @@ type InlineUpdateBody = {
   clientPhone?: unknown
   location?: unknown
   scheduledAt?: unknown
+  potentialFollowUpAt?: unknown
   projectSqft?: unknown
   projectStatus?: unknown
   visitFee?: unknown
@@ -56,6 +58,7 @@ function leadSubStatusFromVisitStatus(
   if (status === VisitStatus.SCHEDULED) return { stage, subStatus: LeadSubStatus.VISIT_SCHEDULED }
   if (status === VisitStatus.COMPLETED) return { stage, subStatus: LeadSubStatus.VISIT_COMPLETED }
   if (status === VisitStatus.RESCHEDULED) return { stage, subStatus: LeadSubStatus.VISIT_RESCHEDULED }
+  if (status === VisitStatus.POTENTIAL) return { stage, subStatus: LeadSubStatus.VISIT_RESCHEDULED }
   if (status === VisitStatus.CANCELLED) return { stage, subStatus: LeadSubStatus.VISIT_CANCELLED }
   return null
 }
@@ -105,6 +108,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         leadId: true,
         assignedToId: true,
         scheduledAt: true,
+        potentialFollowUpAt: true,
         location: true,
         visitFee: true,
         projectSqft: true,
@@ -201,6 +205,32 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       }
     }
 
+    let shouldResetPotentialNotifications = false
+
+    if ('potentialFollowUpAt' in body) {
+      const rawFollowUp = toTrimmedStringOrNull(body.potentialFollowUpAt)
+      if (!rawFollowUp) {
+        if (existing.potentialFollowUpAt !== null) {
+          visitUpdate.potentialFollowUpAt = null
+          changedFields.push('potentialFollowUpAt')
+          shouldResetPotentialNotifications = true
+        }
+      } else {
+        const parsedFollowUp = new Date(rawFollowUp)
+        if (Number.isNaN(parsedFollowUp.getTime())) {
+          return NextResponse.json({ success: false, error: 'Invalid follow-up date' }, { status: 400 })
+        }
+        if (
+          !existing.potentialFollowUpAt ||
+          parsedFollowUp.getTime() !== existing.potentialFollowUpAt.getTime()
+        ) {
+          visitUpdate.potentialFollowUpAt = parsedFollowUp
+          changedFields.push('potentialFollowUpAt')
+          shouldResetPotentialNotifications = true
+        }
+      }
+    }
+
     if ('projectSqft' in body) {
       if (body.projectSqft === null || body.projectSqft === '') {
         if (existing.projectSqft !== null) {
@@ -265,6 +295,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       if (nextStatus !== existing.status) {
         visitUpdate.status = nextStatus
         changedFields.push('status')
+        if (nextStatus !== VisitStatus.POTENTIAL && existing.potentialFollowUpAt !== null) {
+          visitUpdate.potentialFollowUpAt = null
+          shouldResetPotentialNotifications = true
+        }
         const leadWorkflow = leadSubStatusFromVisitStatus(
           nextStatus,
           existing.lead.stage,
@@ -329,6 +363,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
           leadId: true,
           assignedToId: true,
           scheduledAt: true,
+          potentialFollowUpAt: true,
           visitFee: true,
           status: true,
           visitType: true,
@@ -363,6 +398,15 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         type: ActivityType.VISIT_SCHEDULED,
         description: `${actor.fullName} updated visit sheet fields (${changedFields.join(', ')})`,
       })
+
+      if (shouldResetPotentialNotifications) {
+        await tx.notification.deleteMany({
+          where: {
+            visitId: existing.id,
+            type: NotificationType.VISIT_POTENTIAL_FOLLOWUP,
+          },
+        })
+      }
 
       return updatedVisit
     })

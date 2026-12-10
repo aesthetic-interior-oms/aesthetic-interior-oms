@@ -22,6 +22,8 @@ type NotificationItem = {
   isRead: boolean
   createdAt: string
   scheduledFor: string | null
+  visitId?: string | null
+  visit?: { id: string } | null
   lead: { id: string; name: string } | null
   subjectUser?: { id: string; fullName: string; email: string } | null
 }
@@ -310,7 +312,24 @@ export function NotificationBell() {
     return `/crm/jr/leads/${leadId}`
   }
 
+  const buildVisitsPath = (visitId?: string | null) => {
+    let basePath = '/crm/jr/visits'
+    if (pathname.startsWith('/visit-team')) {
+      basePath = '/visit-team/visits'
+    } else if (pathname.startsWith('/crm/admin')) {
+      basePath = '/crm/admin/visits'
+    } else if (pathname.startsWith('/crm/sr')) {
+      basePath = '/crm/sr/visits'
+    } else if (pathname.startsWith('/crm/jr-architecture')) {
+      basePath = '/crm/jr-architecture/visits'
+    }
+    return visitId ? `${basePath}?highlightVisit=${encodeURIComponent(visitId)}` : basePath
+  }
+
   const resolveNotificationPath = (item: NotificationItem): string | null => {
+    if (item.type === 'VISIT_POTENTIAL_FOLLOWUP') {
+      return buildVisitsPath(item.visitId || item.visit?.id || null)
+    }
     if (item.lead?.id) return buildLeadPath(item.lead.id)
     if (item.type === 'SIGNUP_PENDING_APPROVAL' && pathname.startsWith('/crm/admin')) {
       return '/crm/admin/settings'

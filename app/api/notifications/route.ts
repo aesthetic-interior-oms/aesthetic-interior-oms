@@ -3,7 +3,10 @@ import { NotificationType } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { sendPushToUser } from '@/lib/fcm-service'
-import { checkIncompleteVisitEscalations } from '@/lib/visit-notifications'
+import {
+  checkIncompleteVisitEscalations,
+  checkPotentialVisitFollowUpNotifications,
+} from '@/lib/visit-notifications'
 
 function toPositiveInt(value: string | null, fallback: number, max: number): number {
   if (!value) return fallback
@@ -400,6 +403,9 @@ async function ensureVisitScheduleNotifications(userId: string) {
 
   // Check 10h, 20h, 24h incomplete visits for this user
   await checkIncompleteVisitEscalations(userId)
+
+  // Check Potential visits whose follow-up date has arrived
+  await checkPotentialVisitFollowUpNotifications(userId)
 }
 
 async function ensureSignupApprovalNotifications(userId: string, isAdmin: boolean) {

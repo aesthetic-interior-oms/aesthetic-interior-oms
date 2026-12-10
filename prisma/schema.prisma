@@ -638,6 +638,7 @@ model Visit {
   projectSqft        Float?
   projectStatus      ProjectStatus?
   visitFee           Float                    @default(0)
+  potentialFollowUpAt DateTime?
   cadPhaseTasks      LeadPhaseTask[]          @relation("LeadPhaseTaskSourceVisit")
   notifications      Notification[]
   visitPayments      Transaction[]            @relation("VisitPayments")
@@ -1443,6 +1444,7 @@ enum VisitStatus {
   COMPLETED
   CANCELLED
   RESCHEDULED
+  POTENTIAL
 }
 
 enum ProjectStatus {
@@ -1483,6 +1485,7 @@ enum NotificationType {
   VISIT_RANK_CHANGE
   PO_DELIVERY_OVERDUE
   PO_DELIVERY_RESCHEDULED
+  VISIT_POTENTIAL_FOLLOWUP
 }
 
 enum TransactionType {

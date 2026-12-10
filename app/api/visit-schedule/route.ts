@@ -137,6 +137,7 @@ export async function GET(request: NextRequest) {
         leadId: true,
         assignedToId: true,
         scheduledAt: true,
+        potentialFollowUpAt: true,
         visitFee: true,
         status: true,
         visitType: true,
