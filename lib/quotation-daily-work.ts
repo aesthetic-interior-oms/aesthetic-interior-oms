@@ -96,16 +96,10 @@ export function getCycleFridayLockDeadline(saturday: Date): Date {
 }
 
 /**
- * Check if the week containing a specific dateKey is locked for edits.
- * Rule: Locks on Friday at 12:00 PM local time.
+ * Weekly lock has been removed: users can add and edit reports on any day at any time.
  */
-export function isWeekLockedForDateKey(dateKey: string, now: Date = new Date()): boolean {
-  const targetDate = parseDateKey(dateKey)
-  const saturday = getCycleSaturday(targetDate)
-  const lockDeadline = getCycleFridayLockDeadline(saturday)
-
-  // If now is past Friday 12:00 PM of that cycle, it is locked
-  return now.getTime() >= lockDeadline.getTime()
+export function isWeekLockedForDateKey(_dateKey: string, _now: Date = new Date()): boolean {
+  return false
 }
 
 const WEEKDAY_NAMES = [
@@ -134,7 +128,7 @@ export async function getWeekCycleInfo(
   const saturday = getCycleSaturday(baseDate)
   const weekKey = formatDateKey(saturday)
   const lockDeadlineDate = getCycleFridayLockDeadline(saturday)
-  const isLocked = now.getTime() >= lockDeadlineDate.getTime()
+  const isLocked = false
   const todayKey = formatDateKey(now)
 
   // Pre-generate the 7 days
@@ -392,13 +386,8 @@ export async function saveDailyWorkReport(
   userId: string,
   dateKey: string,
   entries: DailyWorkEntryInput[],
-  now: Date = new Date(),
+  _now: Date = new Date(),
 ) {
-  // Check if locked
-  if (isWeekLockedForDateKey(dateKey, now)) {
-    throw new Error('Editing is locked for this week. Weekly edits are disabled every Friday at 12:00 PM.')
-  }
-
   const workDate = parseDateKey(dateKey)
   const saturday = getCycleSaturday(workDate)
   const weekKey = formatDateKey(saturday)

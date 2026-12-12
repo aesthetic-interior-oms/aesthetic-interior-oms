@@ -232,7 +232,7 @@ export default function QuotationTeamDashboardPage() {
                 Quotation Daily Work &amp; Square Feet Reporting
               </h3>
               <Badge variant="outline" className="text-[10px] bg-background">
-                Saturday – Thursday (Locks Friday 12:00 PM)
+                Saturday – Friday
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">

@@ -11,13 +11,11 @@ import {
   Clock,
   ExternalLink,
   Layers,
-  Lock,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
   Trash2,
-  Unlock,
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -129,7 +127,6 @@ export function DailyWorkReportModal({
   const [saving, setSaving] = useState(false)
   const [weekInfo, setWeekInfo] = useState<WeekCycleInfo | null>(null)
   const [selectedDateKey, setSelectedDateKey] = useState<string>('')
-  const [isDateLocked, setIsDateLocked] = useState(false)
   const [currentEntries, setCurrentEntries] = useState<ReportItem[]>([])
   const [suggestedLeads, setSuggestedLeads] = useState<DetectedLeadWork[]>([])
 
@@ -157,7 +154,6 @@ export function DailyWorkReportModal({
 
       setWeekInfo(data.weekInfo)
       setSelectedDateKey(data.selectedDateKey)
-      setIsDateLocked(data.isDateLocked)
       setCurrentEntries(data.currentEntries || [])
       setSuggestedLeads(data.suggestedLeads || [])
     } catch (err) {
@@ -299,11 +295,6 @@ export function DailyWorkReportModal({
 
   // Save the report for the selected day
   const handleSaveReport = async () => {
-    if (isDateLocked) {
-      toast.error('Cannot edit: This week was locked on Friday at 12:00 PM.')
-      return
-    }
-
     setSaving(true)
     try {
       const res = await fetch('/api/quotation/daily-work', {
@@ -355,21 +346,6 @@ export function DailyWorkReportModal({
               <DialogDescription className="text-xs text-muted-foreground mt-0.5">
                 Record your daily project square feet (sqft) for quotation performance tracking.
               </DialogDescription>
-            </div>
-
-            {/* Lock Status Pill */}
-            <div>
-              {weekInfo?.isLocked || isDateLocked ? (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/10 text-red-600 border border-red-200 dark:border-red-900">
-                  <Lock className="h-3.5 w-3.5" />
-                  <span>Week Closed (Locked on Friday 12:00 PM)</span>
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 border border-emerald-200 dark:border-emerald-900">
-                  <Unlock className="h-3.5 w-3.5" />
-                  <span>Active Week (Locks Friday 12:00 PM)</span>
-                </div>
-              )}
             </div>
           </div>
 
@@ -430,7 +406,7 @@ export function DailyWorkReportModal({
           ) : (
             <>
               {/* Section 1: Auto-Detected Leads Banner */}
-              {suggestedLeads.length > 0 && !isDateLocked && (
+              {suggestedLeads.length > 0 && (
                 <div className="rounded-xl border border-amber-200/80 bg-amber-500/5 p-4 space-y-3 dark:border-amber-900/40">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -484,9 +460,8 @@ export function DailyWorkReportModal({
                 </div>
               )}
 
-              {/* Section 2: Manual Search & Add Bar (if not locked) */}
-              {!isDateLocked && (
-                <div className="rounded-xl border bg-muted/10 p-3.5 space-y-2.5">
+              {/* Section 2: Manual Search & Add Bar */}
+              <div className="rounded-xl border bg-muted/10 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                       Manually Add Lead (If not auto-detected)
@@ -584,7 +559,6 @@ export function DailyWorkReportModal({
                     </div>
                   </div>
                 </div>
-              )}
 
               {/* Section 3: Work Report Table for the Selected Day */}
               <div className="space-y-2">
@@ -609,9 +583,7 @@ export function DailyWorkReportModal({
                     <AlertCircle className="h-8 w-8 text-muted-foreground mx-auto opacity-50" />
                     <p className="text-sm font-medium text-foreground">No leads reported for this day</p>
                     <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                      {!isDateLocked
-                        ? 'Click one of the suggested leads above or use the search bar to add leads you worked on today.'
-                        : 'No entries were submitted for this day before the Friday 12:00 PM lock.'}
+                      Click one of the suggested leads above or use the search bar to add leads you worked on today.
                     </p>
                   </div>
                 ) : (
@@ -624,7 +596,7 @@ export function DailyWorkReportModal({
                           <th className="py-2.5 px-3 w-44">
                             Square Feet (sqft) <span className="text-red-500">*</span>
                           </th>
-                          {!isDateLocked && <th className="py-2.5 px-3 w-12 text-center">Action</th>}
+                          <th className="py-2.5 px-3 w-12 text-center">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
@@ -671,7 +643,6 @@ export function DailyWorkReportModal({
                                     type="number"
                                     min="0"
                                     step="1"
-                                    disabled={isDateLocked}
                                     value={entry.sqft === 0 ? '' : entry.sqft}
                                     placeholder="Enter sqft"
                                     onChange={(e) => handleUpdateSqft(idx, e.target.value)}
@@ -684,20 +655,18 @@ export function DailyWorkReportModal({
                               </td>
 
                               {/* Remove Action */}
-                              {!isDateLocked && (
-                                <td className="py-3 px-3 text-center">
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleRemoveEntry(idx)}
-                                    className="h-7 w-7 p-0 text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
-                                    title="Remove from report"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </Button>
-                                </td>
-                              )}
+                              <td className="py-3 px-3 text-center">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => handleRemoveEntry(idx)}
+                                  className="h-7 w-7 p-0 text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                                  title="Remove from report"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </td>
                             </tr>
                           )
                         })}
@@ -719,11 +688,6 @@ export function DailyWorkReportModal({
                 {(weekInfo?.weekTotalSqft || 0).toLocaleString()} sqft
               </span>
             </div>
-            {isDateLocked && (
-              <span className="text-red-500 font-medium flex items-center gap-1">
-                <Lock className="h-3 w-3" /> Locked on Friday 12:00 PM
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -736,27 +700,25 @@ export function DailyWorkReportModal({
               Close
             </Button>
 
-            {!isDateLocked && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving || loading}
-                onClick={handleSaveReport}
-                className="gap-1.5"
-              >
-                {saving ? (
-                  <>
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <Check className="h-3.5 w-3.5" />
-                    Save Daily Report
-                  </>
-                )}
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving || loading}
+              onClick={handleSaveReport}
+              className="gap-1.5"
+            >
+              {saving ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  Save Daily Report
+                </>
+              )}
+            </Button>
           </div>
         </DialogFooter>
       </DialogContent>
