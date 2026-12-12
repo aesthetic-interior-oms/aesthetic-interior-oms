@@ -27,6 +27,7 @@ type InlineUpdateBody = {
   projectStatus?: unknown
   visitFee?: unknown
   status?: unknown
+  cancellationReason?: unknown
   assignedToId?: unknown
   notes?: unknown
 }
@@ -293,6 +294,51 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       }
       const nextStatus = rawVisitStatus as VisitStatus
       if (nextStatus !== existing.status) {
+        if (nextStatus === VisitStatus.COMPLETED && !isAdmin && !isVisitDepartment) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: 'Jr. CRM cannot mark a visit as Completed. Only Visit Team or Admin can complete visits.',
+            },
+            { status: 403 },
+          )
+        }
+
+        if (nextStatus === VisitStatus.RESCHEDULED) {
+          const rawNewDate = toTrimmedStringOrNull(body.scheduledAt)
+          if (!rawNewDate || Number.isNaN(new Date(rawNewDate).getTime())) {
+            return NextResponse.json(
+              { success: false, error: 'A new visit date & time is required to reschedule a visit.' },
+              { status: 400 },
+            )
+          }
+        }
+
+        if (nextStatus === VisitStatus.CANCELLED) {
+          const reason = toTrimmedStringOrNull(body.cancellationReason)
+          if (!reason) {
+            return NextResponse.json(
+              { success: false, error: 'A cancellation reason is required to cancel a visit.' },
+              { status: 400 },
+            )
+          }
+          const cancelNote = `Cancelled Reason: ${reason}`
+          visitUpdate.notes = existing.notes
+            ? `${existing.notes}\n${cancelNote}`
+            : cancelNote
+          changedFields.push('cancellationReason')
+        }
+
+        if (nextStatus === VisitStatus.POTENTIAL) {
+          const rawFollowUp = toTrimmedStringOrNull(body.potentialFollowUpAt)
+          if (!rawFollowUp || Number.isNaN(new Date(rawFollowUp).getTime())) {
+            return NextResponse.json(
+              { success: false, error: 'A follow-up date is required when marking a visit as Potential.' },
+              { status: 400 },
+            )
+          }
+        }
+
         visitUpdate.status = nextStatus
         changedFields.push('status')
         if (nextStatus !== VisitStatus.POTENTIAL && existing.potentialFollowUpAt !== null) {
