@@ -32,10 +32,23 @@ export async function GET(request: NextRequest) {
     include: {
       requester: { select: { fullName: true } },
       bills: { where: billWhere, orderBy: { date: 'asc' } },
+      companions: { select: { name: true }, orderBy: { createdAt: 'asc' } },
     },
     orderBy: { createdAt: 'desc' },
   })
-  const bills = requests.flatMap((r) => r.bills.map((b) => ({ ...b, requester: r.requester.fullName, clientName: r.clientName, clientLocation: r.clientLocation, submittedAt: r.createdAt.toISOString().slice(0, 10), status: r.status, voucherNo: r.voucherNo })))
+  const bills = requests.flatMap((r) =>
+    r.bills.map((b) => ({
+      ...b,
+      requester: r.requester.fullName,
+      clientName: r.clientName,
+      clientLocation: r.clientLocation,
+      note: r.note,
+      companionsText: r.companions.map((c) => c.name).join(', '),
+      submittedAt: r.createdAt.toISOString().slice(0, 10),
+      status: r.status,
+      voucherNo: r.voucherNo,
+    })),
+  )
   const total = bills.reduce((acc, row) => acc + row.amount, 0)
   const reportDoc = h(
     Document,
@@ -71,7 +84,17 @@ export async function GET(request: NextRequest) {
           h(Text, { style: [styles.cell, styles.location] }, row.clientLocation),
           h(Text, { style: [styles.cell, styles.route] }, `${row.from} -> ${row.to}`),
           h(Text, { style: [styles.cell, styles.mode] }, modeLabels.get(row.mode) ?? row.mode),
-          h(Text, { style: [styles.cell, styles.purpose] }, row.purpose),
+          h(
+            Text,
+            { style: [styles.cell, styles.purpose] },
+            [
+              row.purpose,
+              row.companionsText ? `With: ${row.companionsText}` : '',
+              row.note ? `Note: ${row.note}` : '',
+            ]
+              .filter(Boolean)
+              .join(' | '),
+          ),
           h(Text, { style: [styles.cell, styles.status] }, row.status),
           h(Text, { style: [styles.cell, styles.voucher] }, row.voucherNo ?? '-'),
           h(Text, { style: [styles.cell, styles.amount] }, money(row.amount)),

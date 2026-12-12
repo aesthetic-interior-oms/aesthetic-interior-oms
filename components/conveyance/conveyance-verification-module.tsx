@@ -245,6 +245,48 @@ export function ConveyanceVerificationModule({
   const [exporting, setExporting] = useState(false)
   const [viewMode, setViewMode] = useState<'cheque' | 'list'>(initialViewMode)
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({})
+  const [inlineDrafts, setInlineDrafts] = useState<Record<string, { approvedAmount: string; note: string }>>({})
+
+  const getInlineDraft = (req: ConveyanceRow) =>
+    inlineDrafts[req.id] ?? {
+      approvedAmount: String(req.approvedAmount ?? req.amount),
+      note: req.accountsNote ?? '',
+    }
+
+  const updateInlineDraft = (
+    req: ConveyanceRow,
+    patch: Partial<{ approvedAmount: string; note: string }>,
+  ) => {
+    setInlineDrafts((prev) => {
+      const current = prev[req.id] ?? {
+        approvedAmount: String(req.approvedAmount ?? req.amount),
+        note: req.accountsNote ?? '',
+      }
+      return { ...prev, [req.id]: { ...current, ...patch } }
+    })
+  }
+
+  const handleExcelKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    rowIndex: number,
+    colName: 'amount' | 'note',
+  ) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return
+    event.preventDefault()
+    const step = event.key === 'ArrowUp' ? -1 : 1
+    let targetRow = rowIndex + step
+    while (targetRow >= 0 && targetRow < filteredRequests.length) {
+      const nextEl = document.querySelector<HTMLInputElement>(
+        `input[data-excel-row="${targetRow}"][data-excel-col="${colName}"]`,
+      )
+      if (nextEl) {
+        nextEl.focus()
+        nextEl.select()
+        return
+      }
+      targetRow += step
+    }
+  }
 
   const toggleRowExpand = (id: string) => {
     setExpandedRows((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -346,13 +388,12 @@ export function ConveyanceVerificationModule({
     })
   }
 
-  const handleConfirmAction = async () => {
-    if (!reviewDialog.request || !reviewDialog.action) return
-    const { request, action, note, approvedAmount } = reviewDialog
-    setWorkingId(request.id)
-    setReviewDialog((prev) => ({ ...prev, open: false }))
-
-    // Build payload — include approvedAmount when PC or Accounts is approving
+  const submitVerificationAction = async (
+    request: ConveyanceRow,
+    action: 'APPROVED' | 'REJECTED' | 'PAID',
+    note: string,
+    approvedAmount: string,
+  ) => {
     const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
     const bodyPayload: Record<string, unknown> = {
       status: action,
@@ -360,11 +401,14 @@ export function ConveyanceVerificationModule({
     }
     if (action === 'APPROVED' && canAdjustApprovedAmount) {
       const parsed = parseFloat(approvedAmount)
-      if (!isNaN(parsed) && parsed >= 0) {
-        bodyPayload.approvedAmount = parsed
+      if (isNaN(parsed) || parsed < 0 || parsed > request.amount) {
+        toast.error(`Approved amount must be between 0 and ${money(request.amount)}.`)
+        return false
       }
+      bodyPayload.approvedAmount = parsed
     }
 
+    setWorkingId(request.id)
     try {
       const response = await fetch(`/api/conveyance/${request.id}`, {
         method: 'PATCH',
@@ -386,14 +430,29 @@ export function ConveyanceVerificationModule({
         toast.success('Conveyance request marked as paid.')
       }
 
+      setInlineDrafts((prev) => {
+        if (!(request.id in prev)) return prev
+        const next = { ...prev }
+        delete next[request.id]
+        return next
+      })
       await load()
+      return true
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Could not update request',
       )
+      return false
     } finally {
       setWorkingId('')
     }
+  }
+
+  const handleConfirmAction = async () => {
+    if (!reviewDialog.request || !reviewDialog.action) return
+    const { request, action, note, approvedAmount } = reviewDialog
+    setReviewDialog((prev) => ({ ...prev, open: false }))
+    await submitVerificationAction(request, action, note, approvedAmount)
   }
 
   const exportPdf = async () => {
@@ -1153,173 +1212,321 @@ export function ConveyanceVerificationModule({
             </div>
           ) : (
             /* ======================================================== */
-            /* DENSE TABULAR LIST VIEW */
+            /* EXCEL-STYLE SPREADSHEET LIST VIEW */
             /* ======================================================== */
-            <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-              <table className={`w-full ${fullWidth ? 'min-w-[1000px] text-sm' : 'text-xs'}`}>
-                <thead>
-                  <tr className="border-b bg-muted/50 text-left font-semibold text-muted-foreground">
-                    <th className="py-3 px-3 w-8"></th>
-                    <th className="py-3 px-3 w-32">Status</th>
-                    <th className="py-3 px-3">Voucher Ref</th>
-                    <th className="py-3 px-3">Submitted By</th>
-                    <th className="py-3 px-3">Project & Client Name</th>
-                    <th className="py-3 px-3 text-center w-20">Legs</th>
-                    <th className="py-3 px-4 text-right w-28">Total Amount</th>
-                    <th className="py-3 px-4 text-right w-44">Verification Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {filteredRequests.map((req) => {
-                    const isWorking = workingId === req.id
-                    const isOwnRequest =
-                      req.requesterId === permissions?.currentUserId &&
-                      !permissions?.isAccounts
-                    const isExpanded = !!expandedRows[req.id]
-                    const deptName =
-                      req.requester.userDepartments[0]?.department?.name?.replace(
-                        /_/g,
-                        ' ',
-                      ) ?? 'Team Member'
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+                <span className="font-mono">
+                  Excel Sheet View · Edit <strong>Approved (৳)</strong> &amp; <strong>Reviewer Note</strong> directly in cells, then click Approve / Reject / Mark Paid
+                </span>
+                <span className="font-mono">
+                  Keys: <kbd className="rounded border bg-muted px-1">Tab</kbd> next cell · <kbd className="rounded border bg-muted px-1">↑</kbd> <kbd className="rounded border bg-muted px-1">↓</kbd> <kbd className="rounded border bg-muted px-1">Enter</kbd> next row
+                </span>
+              </div>
+              <div className="overflow-x-auto rounded-md border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 shadow-sm">
+                <table className="w-full min-w-[1380px] border-collapse text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-zinc-900 text-left font-semibold text-slate-700 dark:text-zinc-200">
+                    <tr>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 w-12 text-center">#</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-28">Status</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-36">Voucher / Submit</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Employee</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Project / Client</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Accompanied By</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 min-w-[180px]">Narration / Note</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 text-center w-24">Image</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 text-center w-16">Slips</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-28">Prepared (৳)</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-32 bg-emerald-50/70 dark:bg-emerald-950/30">Approved (৳)</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-48 bg-amber-50/60 dark:bg-amber-950/20">Reviewer Note</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-44">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRequests.map((req, rowIndex) => {
+                      const isWorking = workingId === req.id
+                      const isOwnRequest =
+                        req.requesterId === permissions?.currentUserId &&
+                        !permissions?.isAccounts
+                      const isExpanded = !!expandedRows[req.id]
+                      const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
+                      const canEditAmountCell = req.status === 'PENDING' && canAdjustApprovedAmount && !isOwnRequest
+                      const canEditNoteCell =
+                        (req.status === 'PENDING' && !isOwnRequest) ||
+                        (req.status === 'APPROVED' && Boolean(permissions?.canMarkPaid))
+                      const draft = getInlineDraft(req)
+                      const parsedDraftAmount = parseFloat(draft.approvedAmount)
+                      const isDeducted =
+                        canEditAmountCell &&
+                        !isNaN(parsedDraftAmount) &&
+                        parsedDraftAmount >= 0 &&
+                        parsedDraftAmount < req.amount
+                      const deptName =
+                        req.requester.userDepartments[0]?.department?.name?.replace(
+                          /_/g,
+                          ' ',
+                        ) ?? 'Team Member'
 
-                    return (
-                      <React.Fragment key={req.id}>
-                        <tr className="hover:bg-muted/20 transition-colors">
-                          <td className="py-2.5 px-2 text-center">
-                            <button
-                              type="button"
-                              onClick={() => toggleRowExpand(req.id)}
-                              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                              title={isExpanded ? 'Collapse bill details' : 'Expand bill details'}
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            {getStampBadge(req.status)}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <span className="font-mono font-semibold text-foreground text-[11px] bg-muted/60 px-1.5 py-0.5 rounded">
-                              {req.voucherNo ? `№ ${req.voucherNo}` : `№ CHQ-${req.id.slice(-6).toUpperCase()}`}
-                            </span>
-                            <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                              {formatDate(req.createdAt)}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="font-semibold text-foreground">
-                              {req.requester.fullName}
-                            </div>
-                            <div className="text-[10px] text-muted-foreground">
-                              {deptName}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="font-medium text-foreground">
-                              {req.clientName}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                              <User className="h-3 w-3 shrink-0" />
-                              {req.clientLocation}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            <button
-                              type="button"
-                              onClick={() => toggleRowExpand(req.id)}
-                              className="font-mono text-xs bg-muted px-2 py-0.5 rounded hover:bg-muted/80 text-foreground font-semibold inline-flex items-center gap-1"
-                            >
-                              <span>{req.bills.length}</span>
-                              <span className="text-[10px] text-muted-foreground">slips</span>
-                            </button>
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-bold text-foreground font-mono text-sm tabular-nums">
-                            {(req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
-                              <div className="space-y-0.5">
-                                <div className="text-emerald-700 dark:text-emerald-400">{money(req.approvedAmount)}</div>
-                                {req.approvedAmount < req.amount && (
-                                  <div className="text-[10px] text-muted-foreground line-through font-normal">{money(req.amount)}</div>
-                                )}
+                      return (
+                        <React.Fragment key={req.id}>
+                          <tr className="odd:bg-white even:bg-slate-50/50 dark:odd:bg-zinc-950 dark:even:bg-zinc-900/30 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 transition-colors">
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-1.5 text-center bg-slate-50 dark:bg-zinc-900/70 font-mono text-[11px] text-slate-500">
+                              <div className="flex items-center justify-center gap-0.5">
+                                <span>{rowIndex + 1}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRowExpand(req.id)}
+                                  className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-zinc-700 text-muted-foreground hover:text-foreground transition-colors"
+                                  title={isExpanded ? 'Collapse bill details' : 'Expand bill details'}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
                               </div>
-                            ) : (
-                              money(req.amount)
-                            )}
-                          </td>
-                          <td className="py-2.5 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              {req.status === 'PENDING' && (
-                                <>
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                              {getStampBadge(req.status)}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                              <div className="font-mono font-semibold text-foreground text-[11px]">
+                                {req.voucherNo ? `№ ${req.voucherNo}` : `№ CHQ-${req.id.slice(-6).toUpperCase()}`}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground font-mono">
+                                {formatDate(req.createdAt)}
+                              </div>
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                              <div className="font-semibold text-foreground leading-tight">
+                                {req.requester.fullName}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {deptName}
+                              </div>
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                              <div className="font-medium text-foreground leading-tight">
+                                {req.clientName}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                                <User className="h-3 w-3 shrink-0" />
+                                <span className="truncate max-w-[150px]" title={req.clientLocation}>{req.clientLocation}</span>
+                              </div>
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                              {req.companions && req.companions.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {req.companions.map((c, idx) => (
+                                    <Badge
+                                      key={`${c.userId ?? 'manual'}-${idx}`}
+                                      variant="secondary"
+                                      className="px-1.5 py-0 text-[10px] font-normal"
+                                    >
+                                      {c.name}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground/50">—</span>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 max-w-[220px]">
+                              {req.note ? (
+                                <p className="line-clamp-2 text-[11px] text-foreground" title={req.note}>
+                                  {req.note}
+                                </p>
+                              ) : (
+                                <span className="text-muted-foreground/50">—</span>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
+                              {req.imageUrl ? (
+                                <a
+                                  href={req.imageUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex flex-col items-center gap-0.5 text-[10px] text-primary hover:underline"
+                                  title="Open attached image"
+                                >
+                                  <img
+                                    src={req.imageUrl}
+                                    alt="Receipt"
+                                    className="h-8 w-12 rounded border object-cover"
+                                  />
+                                  <span>View</span>
+                                </a>
+                              ) : (
+                                <span className="text-muted-foreground/50">—</span>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => toggleRowExpand(req.id)}
+                                className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded hover:bg-muted/80 text-foreground font-semibold inline-flex items-center gap-1"
+                              >
+                                {req.bills.length}
+                              </button>
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2.5 text-right font-mono font-semibold text-foreground tabular-nums">
+                              {money(req.amount)}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 p-0 text-right bg-emerald-50/30 dark:bg-emerald-950/10">
+                              {canEditAmountCell ? (
+                                <div className="flex flex-col">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={req.amount}
+                                    step="0.01"
+                                    data-excel-row={rowIndex}
+                                    data-excel-col="amount"
+                                    value={draft.approvedAmount}
+                                    disabled={isWorking}
+                                    onChange={(e) =>
+                                      updateInlineDraft(req, { approvedAmount: e.target.value })
+                                    }
+                                    onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'amount')}
+                                    className={`h-9 w-full bg-transparent px-2.5 text-right font-mono text-xs font-bold tabular-nums outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
+                                      isDeducted ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
+                                    }`}
+                                  />
+                                </div>
+                              ) : (req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
+                                <div className="px-2.5 py-1.5 font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                  {money(req.approvedAmount)}
+                                  {req.approvedAmount < req.amount && (
+                                    <div className="text-[10px] text-amber-600 dark:text-amber-400 font-normal">
+                                      -{money(req.amount - req.approvedAmount)}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="px-2.5 py-1.5 font-mono text-muted-foreground tabular-nums">
+                                  {req.status === 'REJECTED' ? '৳0' : '—'}
+                                </div>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 p-0 bg-amber-50/20 dark:bg-amber-950/10">
+                              {canEditNoteCell ? (
+                                <input
+                                  type="text"
+                                  maxLength={500}
+                                  data-excel-row={rowIndex}
+                                  data-excel-col="note"
+                                  value={draft.note}
+                                  disabled={isWorking}
+                                  placeholder="Type remark..."
+                                  onChange={(e) =>
+                                    updateInlineDraft(req, { note: e.target.value })
+                                  }
+                                  onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'note')}
+                                  className="h-9 w-full bg-transparent px-2.5 text-xs outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                                />
+                              ) : (
+                                <div className="px-2.5 py-1.5 text-[11px] text-muted-foreground truncate max-w-[190px]" title={req.accountsNote ?? ''}>
+                                  {req.accountsNote || '—'}
+                                </div>
+                              )}
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                {req.status === 'PENDING' && (
+                                  <>
+                                    <Button
+                                      size="sm"
+                                      disabled={isWorking || isOwnRequest}
+                                      onClick={() =>
+                                        void submitVerificationAction(
+                                          req,
+                                          'APPROVED',
+                                          draft.note,
+                                          draft.approvedAmount,
+                                        )
+                                      }
+                                      className="h-7 px-2 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px]"
+                                      title={isOwnRequest ? 'Cannot approve own request' : 'Approve with inline amount & note'}
+                                    >
+                                      {isWorking ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <CheckCircle2 className="h-3 w-3" />
+                                      )}
+                                      <span>Approve</span>
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={isWorking || isOwnRequest}
+                                      onClick={() =>
+                                        void submitVerificationAction(
+                                          req,
+                                          'REJECTED',
+                                          draft.note,
+                                          draft.approvedAmount,
+                                        )
+                                      }
+                                      className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                                      title={isOwnRequest ? 'Cannot reject own request' : 'Reject with inline note'}
+                                    >
+                                      <XCircle className="h-3 w-3" />
+                                      <span>Reject</span>
+                                    </Button>
+                                  </>
+                                )}
+
+                                {req.status === 'APPROVED' && permissions?.canMarkPaid && (
                                   <Button
                                     size="sm"
-                                    disabled={isWorking || isOwnRequest}
-                                    onClick={() => openActionDialog(req, 'APPROVED')}
-                                    className="h-7 px-2.5 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px]"
-                                    title={isOwnRequest ? 'Cannot approve own request' : 'Approve'}
+                                    disabled={isWorking}
+                                    onClick={() =>
+                                      void submitVerificationAction(
+                                        req,
+                                        'PAID',
+                                        draft.note,
+                                        String(req.approvedAmount ?? req.amount),
+                                      )
+                                    }
+                                    className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                                   >
                                     {isWorking ? (
                                       <Loader2 className="h-3 w-3 animate-spin" />
                                     ) : (
-                                      <CheckCircle2 className="h-3 w-3" />
+                                      <Wallet className="h-3 w-3" />
                                     )}
-                                    <span>Approve</span>
+                                    <span>Mark Paid</span>
                                   </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={isWorking || isOwnRequest}
-                                    onClick={() => openActionDialog(req, 'REJECTED')}
-                                    className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
-                                    title={isOwnRequest ? 'Cannot reject own request' : 'Reject'}
-                                  >
+                                )}
+
+                                {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
+                                  <span className="text-[11px] text-blue-600 dark:text-blue-400 font-mono">
+                                    Awaiting Payment
+                                  </span>
+                                )}
+
+                                {req.status === 'PAID' && (
+                                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    Disbursed
+                                  </span>
+                                )}
+
+                                {req.status === 'REJECTED' && (
+                                  <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold font-mono flex items-center gap-1">
                                     <XCircle className="h-3 w-3" />
-                                    <span>Reject</span>
-                                  </Button>
-                                </>
-                              )}
+                                    Rejected
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
 
-                              {req.status === 'APPROVED' && permissions?.canMarkPaid && (
-                                <Button
-                                  size="sm"
-                                  disabled={isWorking}
-                                  onClick={() => openActionDialog(req, 'PAID')}
-                                  className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                                >
-                                  <Wallet className="h-3 w-3" />
-                                  <span>Mark Paid</span>
-                                </Button>
-                              )}
-
-                              {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
-                                <span className="text-[11px] text-blue-600 dark:text-blue-400 font-mono">
-                                  Awaiting Payment
-                                </span>
-                              )}
-
-                              {req.status === 'PAID' && (
-                                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
-                                  <CheckCircle2 className="h-3 w-3" />
-                                  Disbursed
-                                </span>
-                              )}
-
-                              {req.status === 'REJECTED' && (
-                                <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold font-mono flex items-center gap-1">
-                                  <XCircle className="h-3 w-3" />
-                                  Rejected
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-
-                        {/* Expandable Breakdown Drawer */}
-                        {isExpanded ? (
-                          <tr className="bg-muted/15 border-b">
-                            <td colSpan={8} className="p-3 sm:px-6">
+                          {/* Expandable Breakdown Drawer */}
+                          {isExpanded ? (
+                            <tr className="bg-muted/15">
+                              <td colSpan={13} className="border border-slate-300 dark:border-zinc-700 p-3 sm:px-6">
                               <div className="rounded-lg border bg-background/80 p-3 space-y-2 shadow-inner">
                                 <div className="flex items-center justify-between text-xs font-mono font-semibold text-muted-foreground border-b pb-1.5">
                                   <span>Itemized Transit Details for Voucher № {req.voucherNo ?? req.id.slice(0, 8)}</span>
@@ -1394,6 +1601,7 @@ export function ConveyanceVerificationModule({
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </TabsContent>
@@ -1574,6 +1782,39 @@ export function ConveyanceVerificationModule({
                   {money(reviewDialog.request.amount)}
                 </strong>
               </div>
+              {reviewDialog.request.companions && reviewDialog.request.companions.length > 0 && (
+                <div className="border-t pt-1.5">
+                  <span className="text-muted-foreground">Accompanied by: </span>
+                  <span className="font-medium text-foreground">
+                    {reviewDialog.request.companions
+                      .map((c) => (c.userId ? `${c.name} (Member)` : c.name))
+                      .join(', ')}
+                  </span>
+                </div>
+              )}
+              {reviewDialog.request.note && (
+                <div className="border-t pt-1.5">
+                  <span className="text-muted-foreground">Requester narration: </span>
+                  <span className="text-foreground">{reviewDialog.request.note}</span>
+                </div>
+              )}
+              {reviewDialog.request.imageUrl && (
+                <div className="border-t pt-1.5">
+                  <a
+                    href={reviewDialog.request.imageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 text-primary hover:underline"
+                  >
+                    <img
+                      src={reviewDialog.request.imageUrl}
+                      alt="Conveyance attachment"
+                      className="h-10 w-14 rounded border object-cover"
+                    />
+                    <span>View attached image</span>
+                  </a>
+                </div>
+              )}
             </div>
           )}
 
