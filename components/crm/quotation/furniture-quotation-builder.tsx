@@ -16,6 +16,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { FurnitureQuotationDocument } from '@/components/crm/quotation/pdf/FurnitureQuotationDocument'
 import { downloadPdfFromDocument } from '@/components/crm/quotation/pdf/pdf-download'
 import { buildDefaultFurnitureQuotationContent, FURNITURE_QUOTATION_UNITS, type FurnitureQuotationContent, type FurnitureQuotationItem } from '@/lib/furniture-quotation-template'
+import { getExpiryMonthPickerValue, resolveQuotationExpiryDate } from '@/lib/quotation-expiry'
 
 type Props = { leadId: string; leadName: string; leadLocation: string | null; onDraftSaved?: () => void }
 type Section = FurnitureQuotationItem['section']
@@ -355,7 +356,32 @@ export function FurnitureQuotationBuilder({ leadId, leadName, leadLocation, onDr
             onChange={(e) => setContent((c) => ({ ...c, quotationDate: e.target.value }))}
           />
         </label>
-        <label className="space-y-1 text-sm font-medium sm:col-span-3">
+        <div className="space-y-1 text-sm font-medium">
+          <div className="flex items-center justify-between gap-1">
+            <span>Expiry Month</span>
+            {content.expiryMonth ? (
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => setContent((c) => ({ ...c, expiryMonth: undefined }))}
+                className="text-[11px] font-medium text-amber-700 hover:underline disabled:opacity-50"
+              >
+                Reset
+              </button>
+            ) : null}
+          </div>
+          <Input
+            type="month"
+            value={getExpiryMonthPickerValue(content.quotationDate, content.expiryMonth)}
+            disabled={!canEdit}
+            onChange={(e) => setContent((c) => ({ ...c, expiryMonth: e.target.value || undefined }))}
+          />
+          <p className="text-[11px] font-normal text-muted-foreground">
+            Displays: {resolveQuotationExpiryDate(content.quotationDate, content.expiryMonth).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
+            {!content.expiryMonth ? ' (1 mo default)' : ''}
+          </p>
+        </div>
+        <label className="space-y-1 text-sm font-medium sm:col-span-2">
           <span>Subject</span>
           <Input
             value={content.subject}

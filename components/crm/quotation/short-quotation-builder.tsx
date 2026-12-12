@@ -62,6 +62,7 @@ import {
   todayShortQuotationDate,
 } from '@/lib/short-quotation-calculations'
 import { isShortQuotationContent } from '@/lib/quotation-document'
+import { getExpiryMonthPickerValue, resolveQuotationExpiryDate } from '@/lib/quotation-expiry'
 import { buildShortPreviewUrl, publishShortPreview } from '@/lib/short-quotation-preview-sync'
 import {
   loadPlaygroundShortDraft,
@@ -1522,6 +1523,33 @@ export function ShortQuotationBuilder({
                   updateContent((prev) => ({ ...prev, quotationDate: event.target.value }))
                 }
               />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <p className="text-xs font-medium text-muted-foreground">Expiry Month</p>
+                {content.expiryMonth ? (
+                  <button
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => updateContent((prev) => ({ ...prev, expiryMonth: undefined }))}
+                    className="text-[10px] font-medium text-amber-700 hover:underline disabled:opacity-50"
+                  >
+                    Reset
+                  </button>
+                ) : null}
+              </div>
+              <Input
+                type="month"
+                value={getExpiryMonthPickerValue(content.quotationDate, content.expiryMonth)}
+                disabled={!canEdit}
+                onChange={(event) =>
+                  updateContent((prev) => ({ ...prev, expiryMonth: event.target.value || undefined }))
+                }
+              />
+              <p className="text-[10px] text-muted-foreground">
+                Displays: {resolveQuotationExpiryDate(content.quotationDate, content.expiryMonth).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-')}
+                {!content.expiryMonth ? ' (1 mo default)' : ''}
+              </p>
             </div>
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">Grand Total</p>

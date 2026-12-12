@@ -2,6 +2,7 @@
 
 // Detail Quotation Document component for PDF generation with Noto Sans Bengali font support
 import { Document, Page, StyleSheet, Text, View, Image, Font } from '@react-pdf/renderer'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const getBaseUrl = () => {
   if (typeof window !== 'undefined') return window.location.origin
@@ -356,18 +357,21 @@ const WatermarkBackground = () => (
 
 const GlobalHeader = ({
   date,
+  expiryMonth,
   subject,
   clientName,
   clientAddress,
   showDate = true,
 }: {
   date: string
+  expiryMonth?: string
   subject?: string
   clientName?: string
   clientAddress?: string
   showDate?: boolean
 }) => {
   const formattedDate = formatDateString(date);
+  const formattedExpiryDate = formatDateString(resolveQuotationExpiryIso(date, expiryMonth));
 
   return (
     <View style={styles.header} fixed>
@@ -382,11 +386,17 @@ const GlobalHeader = ({
           <View style={{ flex: 1 }}>
             <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
           </View>
-          <View style={styles.datePanel}>
+          <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
             {showDate ? (
               <>
-                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
-                <Text style={styles.metaValue}>{formattedDate}</Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+                  <Text style={styles.metaValue}>{formattedDate}</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Expiry Date</Text>
+                  <Text style={styles.metaValue}>{formattedExpiryDate}</Text>
+                </View>
               </>
             ) : null}
           </View>
@@ -659,6 +669,7 @@ export function DetailQuotationDocument({
             <WatermarkBackground />
             <GlobalHeader
               date={content.quotationDate ?? ''}
+            expiryMonth={content.expiryMonth}
               clientName={clientName}
               clientAddress={clientAddress || ''}
               showDate={false}
@@ -976,6 +987,7 @@ export function DetailQuotationDocument({
           <WatermarkBackground />
           <GlobalHeader
             date={content.quotationDate ?? ''}
+            expiryMonth={content.expiryMonth}
             subject={content.subject ?? ''}
             clientName={clientName}
             clientAddress={clientAddress || ''}
@@ -1131,6 +1143,7 @@ export function DetailQuotationDocument({
           <WatermarkBackground />
           <GlobalHeader
             date={content.quotationDate ?? ''}
+            expiryMonth={content.expiryMonth}
             subject={content.subject ?? ''}
             clientName={clientName}
             clientAddress={clientAddress || ''}

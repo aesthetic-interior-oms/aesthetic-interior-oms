@@ -3,6 +3,7 @@
 import { Document, Font, Image, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import { amountInWordsTaka } from '@/lib/number-to-words'
 import type { FurnitureQuotationContent, FurnitureQuotationItem } from '@/lib/furniture-quotation-template'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const getBaseUrl = () => typeof window !== 'undefined' ? window.location.origin : 'https://www.aestheticinteriorbd.com'
 const PRIMARY = '#1f363d'
@@ -74,14 +75,23 @@ function formatDate(value: string) {
 
 function formatMoney(value: number) { return Math.round(value).toLocaleString('en-BD') }
 
-function GlobalHeader({ date }: { date: string }) {
+function GlobalHeader({ date, expiryMonth }: { date: string; expiryMonth?: string }) {
   return <View style={styles.header} fixed>
     <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
     <View style={{ paddingTop: 3 }}>
       <View style={styles.headerRuleRow}><View style={[styles.headerRule, { flexGrow: 1.65 }]} /><Text style={styles.headerTitle}>Quotation</Text><View style={[styles.headerRule, { flexGrow: 0.85 }]} /></View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <View style={{ flex: 1 }}><Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} /></View>
-        <View style={styles.datePanel}><Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text><Text style={styles.metaValue}>{formatDate(date)}</Text></View>
+        <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+            <Text style={styles.metaValue}>{formatDate(date)}</Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Expiry Date</Text>
+            <Text style={styles.metaValue}>{formatDate(resolveQuotationExpiryIso(date, expiryMonth))}</Text>
+          </View>
+        </View>
       </View>
     </View>
   </View>
@@ -170,7 +180,7 @@ export function FurnitureQuotationDocument({ content, leadName, leadLocation }: 
   return <Document>
     <Page size="A4" style={styles.page} wrap>
       <View style={styles.watermark} fixed><Image src={`${getBaseUrl()}/android-chrome-512x512.png`} style={{ width: 400, height: 400 }} /></View>
-      <GlobalHeader date={content.quotationDate} />
+      <GlobalHeader date={content.quotationDate} expiryMonth={content.expiryMonth} />
       <Footer />
       <View style={styles.client}>
         <Text style={styles.clientLabel}>Prepared For</Text>

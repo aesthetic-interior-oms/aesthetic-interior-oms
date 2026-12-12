@@ -4,6 +4,7 @@ import { Fragment } from 'react'
 import { amountInWordsTaka } from '@/lib/number-to-words'
 import { buildShortQuotationSummary, formatShortQuotationDate } from '@/lib/short-quotation-calculations'
 import type { ShortQuotationContent } from '@/lib/short-quotation-types'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const PRIMARY = '#0f5b53'
 const GOLD = '#a57c00'
@@ -42,6 +43,9 @@ function formatDownloadDateTime(value: string | undefined) {
 
 function PageHeader({ content }: { content: ShortQuotationContent }) {
   const formattedDate = formatShortQuotationDate(content.quotationDate)
+  const formattedExpiryDate = formatShortQuotationDate(
+    resolveQuotationExpiryIso(content.quotationDate, content.expiryMonth),
+  )
   return (
     <div className="relative z-10 mb-2 flex flex-col">
       <div className="border-t-2 pt-2" style={{ borderColor: PRIMARY }}>
@@ -49,9 +53,15 @@ function PageHeader({ content }: { content: ShortQuotationContent }) {
           <div className="w-1/2">
             <img src="/Logo/HeaderLogo.png" alt="Logo" className="w-[150px] object-contain object-left" />
           </div>
-          <div className="ml-auto rounded-xl border border-[#e7d49a] bg-[#fffdf7] px-4 py-2 text-right shadow-sm">
-            <p className="text-[7px] font-bold uppercase tracking-[0.16em]" style={{ color: GOLD }}>Quotation Date</p>
-            <p className="mt-0.5 text-[10px] font-bold" style={{ color: PRIMARY }}>{formattedDate}</p>
+          <div className="ml-auto flex items-center gap-4 rounded-xl border border-[#e7d49a] bg-[#fffdf7] px-4 py-2 text-right shadow-sm">
+            <div>
+              <p className="text-[7px] font-bold uppercase tracking-[0.16em]" style={{ color: GOLD }}>Quotation Date</p>
+              <p className="mt-0.5 text-[10px] font-bold" style={{ color: PRIMARY }}>{formattedDate}</p>
+            </div>
+            <div>
+              <p className="text-[7px] font-bold uppercase tracking-[0.16em]" style={{ color: GOLD }}>Expiry Date</p>
+              <p className="mt-0.5 text-[10px] font-bold" style={{ color: PRIMARY }}>{formattedExpiryDate}</p>
+            </div>
           </div>
         </div>
       </div>

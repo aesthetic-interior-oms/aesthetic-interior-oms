@@ -54,6 +54,7 @@ export type QuotationDraftContent = {
   notes: string
   terms: string
   quotationDate?: string
+  expiryMonth?: string
   quotationCode?: string
   downloadedAt?: string
   subject?: string

@@ -12,6 +12,7 @@ export type ElectricalQuotationContent = {
   clientName?: string
   clientAddress?: string
   quotationDate: string
+  expiryMonth?: string
   subject: string
   notes: string
   excludedItems: string

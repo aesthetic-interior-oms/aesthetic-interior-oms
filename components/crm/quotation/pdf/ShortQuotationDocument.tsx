@@ -1,6 +1,7 @@
 'use client'
 
 import { Document, Page, StyleSheet, Text, View, Image, Font } from '@react-pdf/renderer'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const getBaseUrl = () => {
   if (typeof window !== 'undefined') return window.location.origin
@@ -129,11 +130,17 @@ const GlobalHeader = ({ content, showDate = true }: { content: ShortQuotationCon
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <View style={{ flex: 1 }}><Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} /></View>
-        <View style={styles.datePanel}>
+        <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
           {showDate ? (
             <>
-              <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
-              <Text style={styles.metaValue}>{formatShortQuotationDate(content.quotationDate)}</Text>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+                <Text style={styles.metaValue}>{formatShortQuotationDate(content.quotationDate)}</Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Expiry Date</Text>
+                <Text style={styles.metaValue}>{formatShortQuotationDate(resolveQuotationExpiryIso(content.quotationDate, content.expiryMonth))}</Text>
+              </View>
             </>
           ) : null}
         </View>

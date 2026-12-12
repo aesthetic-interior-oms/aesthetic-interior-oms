@@ -78,6 +78,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { isPackageLine } from '@/lib/detail-quotation-format'
+import { getExpiryMonthPickerValue, resolveQuotationExpiryDate } from '@/lib/quotation-expiry'
 import { QuotationItemPicker } from '@/components/crm/quotation/quotation-item-picker'
 import { applyQuotationTypeToContent } from '@/lib/quotation-templates'
 import { formatTemplatePriceHint } from '@/lib/quotation-templates/helpers'
@@ -1641,7 +1642,7 @@ return (
           </div>
         </CardHeader>
         <CardContent className="space-y-4 border-t border-amber-100 bg-background p-5 text-foreground md:p-6">
-          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-5">
+          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-6">
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">Client</p>
               <p className="text-sm font-medium">{leadName}</p>
@@ -1656,6 +1657,32 @@ return (
                 placeholder="e.g. 15 October 2026 or DD-MM-YYYY"
                 className="h-8"
               />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <p className="text-xs font-medium text-muted-foreground">Expiry Month</p>
+                {displayContent.expiryMonth ? (
+                  <button
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => updateContentField({ expiryMonth: undefined })}
+                    className="text-[10px] font-medium text-amber-700 hover:underline disabled:opacity-50"
+                  >
+                    Reset
+                  </button>
+                ) : null}
+              </div>
+              <Input
+                type="month"
+                value={getExpiryMonthPickerValue(displayContent.quotationDate, displayContent.expiryMonth)}
+                disabled={!canEdit}
+                onChange={(event) => updateContentField({ expiryMonth: event.target.value || undefined })}
+                className="h-8"
+              />
+              <p className="text-[10px] text-muted-foreground">
+                Displays: {resolveQuotationExpiryDate(displayContent.quotationDate, displayContent.expiryMonth).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                {!displayContent.expiryMonth ? ' (1 mo default)' : ''}
+              </p>
             </div>
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">Rate</p>

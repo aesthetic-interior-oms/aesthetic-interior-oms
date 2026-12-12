@@ -12,6 +12,7 @@ import {
   withDetailQuotationDefaults,
 } from '@/lib/detail-quotation-format'
 import type { QuotationDraftContent, QuotationTotals } from '@/lib/quotation-types'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const PRIMARY = '#1f363d'
 
@@ -70,16 +71,19 @@ function WatermarkBackground() {
 
 function PageHeader({
   date,
+  expiryMonth,
   clientName,
   clientAddress,
   showDate = true,
 }: {
   date: string
+  expiryMonth?: string
   clientName: string
   clientAddress: string | null
   showDate?: boolean
 }) {
   const formattedDate = formatDateString(date)
+  const formattedExpiryDate = formatDateString(resolveQuotationExpiryIso(date, expiryMonth))
 
   return (
     <div className="relative z-10 mb-2 flex flex-col">
@@ -93,11 +97,17 @@ function PageHeader({
           <div className="w-1/2">
             <img src="/Logo/HeaderLogo.png" alt="Logo" className="w-[150px] object-contain object-left" />
           </div>
-          <div className="ml-auto rounded-xl border border-[#e7d49a] bg-[#fffdf7] px-4 py-2 text-right shadow-sm min-h-[42px] min-w-[112px]">
+          <div className="ml-auto flex min-h-[42px] min-w-[112px] items-center justify-end gap-4 rounded-xl border border-[#e7d49a] bg-[#fffdf7] px-4 py-2 text-right shadow-sm">
             {showDate ? (
               <>
-                <p className="text-[7px] font-bold uppercase tracking-[0.16em]" style={{ color: '#a57c00' }}>Quotation Date</p>
-                <p className="mt-0.5 text-[10px] font-bold" style={{ color: PRIMARY }}>{formattedDate}</p>
+                <div>
+                  <p className="text-[7px] font-bold uppercase tracking-[0.16em]" style={{ color: '#a57c00' }}>Quotation Date</p>
+                  <p className="mt-0.5 text-[10px] font-bold" style={{ color: PRIMARY }}>{formattedDate}</p>
+                </div>
+                <div>
+                  <p className="text-[7px] font-bold uppercase tracking-[0.16em]" style={{ color: '#a57c00' }}>Expiry Date</p>
+                  <p className="mt-0.5 text-[10px] font-bold" style={{ color: PRIMARY }}>{formattedExpiryDate}</p>
+                </div>
               </>
             ) : null}
           </div>
@@ -273,6 +283,7 @@ export function DetailQuotationPreview({
         <WatermarkBackground />
         <PageHeader
           date={normalized.quotationDate ?? ''}
+          expiryMonth={normalized.expiryMonth}
           clientName={clientName}
           clientAddress={clientAddress}
         />
@@ -502,6 +513,7 @@ export function DetailQuotationPreview({
         <WatermarkBackground />
         <PageHeader
           date={normalized.quotationDate ?? ''}
+          expiryMonth={normalized.expiryMonth}
           clientName={clientName}
           clientAddress={clientAddress}
           showDate={false}

@@ -50,6 +50,7 @@ export type FurnitureQuotationContent = {
   clientName?: string
   clientAddress?: string
   quotationDate: string
+  expiryMonth?: string
   subject: string
   notes: string
   showElectricalSection?: boolean

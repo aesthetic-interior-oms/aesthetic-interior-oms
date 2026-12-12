@@ -37,6 +37,7 @@ export type ShortQuotationContent = {
   packageTier: ShortQuotationPackage
   versionTitle?: string
   quotationDate: string
+  expiryMonth?: string
   quotationCode?: string
   downloadedAt?: string
   clientName: string

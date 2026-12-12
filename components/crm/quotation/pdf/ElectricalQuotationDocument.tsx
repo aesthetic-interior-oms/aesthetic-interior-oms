@@ -7,6 +7,7 @@ import {
   type ElectricalQuotationContent,
   type ElectricalQuotationItem,
 } from '@/lib/electrical-quotation-template'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const getBaseUrl = () => (typeof window !== 'undefined' ? window.location.origin : 'https://www.aestheticinteriorbd.com')
 const PRIMARY = '#1f363d'
@@ -316,7 +317,7 @@ function formatMoney(value: number) {
   return Math.round(value).toLocaleString('en-BD')
 }
 
-function GlobalHeader({ date, isApprox }: { date: string; isApprox: boolean }) {
+function GlobalHeader({ date, expiryMonth, isApprox }: { date: string; expiryMonth?: string; isApprox: boolean }) {
   return (
     <View style={styles.header} fixed>
       <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
@@ -330,9 +331,15 @@ function GlobalHeader({ date, isApprox }: { date: string; isApprox: boolean }) {
           <View style={{ flex: 1 }}>
             <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
           </View>
-          <View style={styles.datePanel}>
-            <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
-            <Text style={styles.metaValue}>{formatDate(date)}</Text>
+          <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+              <Text style={styles.metaValue}>{formatDate(date)}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Expiry Date</Text>
+              <Text style={styles.metaValue}>{formatDate(resolveQuotationExpiryIso(date, expiryMonth))}</Text>
+            </View>
           </View>
         </View>
       </View>
@@ -539,7 +546,7 @@ export function ElectricalQuotationDocument({
         <View style={styles.watermark} fixed>
           <Image src={`${getBaseUrl()}/android-chrome-512x512.png`} style={{ width: 400, height: 400 }} />
         </View>
-        <GlobalHeader date={content.quotationDate} isApprox={isApproxVariant} />
+        <GlobalHeader date={content.quotationDate} expiryMonth={content.expiryMonth} isApprox={isApproxVariant} />
         <Footer isApprox={isApproxVariant} />
 
         <View style={styles.client}>
