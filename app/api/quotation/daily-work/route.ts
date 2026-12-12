@@ -71,7 +71,11 @@ export async function GET(request: NextRequest) {
     const rawDetected = await detectQuotationWorkForDate(targetUserId, selectedDateKey)
 
     // Filter out detected leads that are already saved in currentEntries
-    const savedKeys = new Set(currentEntries.map((e) => `${e.leadId}:${e.workType}`))
+    const savedKeys = new Set(
+      currentEntries
+        .filter((e) => Boolean(e.leadId))
+        .map((e) => `${e.leadId}:${e.workType}`),
+    )
     const suggestedLeads = rawDetected.filter(
       (detected) => !savedKeys.has(`${detected.leadId}:${detected.workType}`),
     )
@@ -85,12 +89,14 @@ export async function GET(request: NextRequest) {
       currentEntries: currentEntries.map((e) => ({
         id: e.id,
         leadId: e.leadId,
-        leadName: e.lead.name,
-        clientId: e.lead.clientId,
-        phone: e.lead.phone,
-        stage: e.lead.stage,
-        subStatus: e.lead.subStatus,
+        leadName: e.lead?.name ?? e.customLeadName ?? 'Custom Lead',
+        customLeadName: e.customLeadName,
+        clientId: e.lead?.clientId ?? null,
+        phone: e.lead?.phone ?? null,
+        stage: e.lead?.stage ?? null,
+        subStatus: e.lead?.subStatus ?? null,
         workType: e.workType,
+        customWorkType: e.customWorkType,
         sqft: e.sqft,
         notes: e.notes,
         isAutoDetected: e.isAutoDetected,
@@ -140,22 +146,33 @@ export async function POST(request: NextRequest) {
     }
 
     const rawEntries = body.entries as Array<Record<string, unknown>>
-    const validWorkTypes = new Set<string>(['DETAIL', 'SHORT', 'FURNITURE', 'ELECTRICAL'])
+    const validWorkTypes = new Set<string>(['DETAIL', 'SHORT', 'FURNITURE', 'ELECTRICAL', 'ADDITIONAL'])
 
     const cleanEntries: DailyWorkEntryInput[] = []
     for (const item of rawEntries) {
-      if (typeof item.leadId !== 'string' || !item.leadId.trim()) {
+      const leadId = typeof item.leadId === 'string' && item.leadId.trim() ? item.leadId.trim() : null
+      const customLeadName = typeof item.customLeadName === 'string' && item.customLeadName.trim()
+        ? item.customLeadName.trim()
+        : null
+
+      if (!leadId && !customLeadName) {
         continue
       }
+
       const rawType = typeof item.workType === 'string' ? item.workType.toUpperCase() : 'DETAIL'
       const workType = (validWorkTypes.has(rawType) ? rawType : 'DETAIL') as QuotationWorkType
+      const customWorkType = workType === 'ADDITIONAL' && typeof item.customWorkType === 'string' && item.customWorkType.trim()
+        ? item.customWorkType.trim()
+        : null
       const sqft = typeof item.sqft === 'number' && Number.isFinite(item.sqft)
         ? Math.max(0, item.sqft)
         : Math.max(0, Number(item.sqft) || 0)
 
       cleanEntries.push({
-        leadId: item.leadId.trim(),
+        leadId,
+        customLeadName,
         workType,
+        customWorkType,
         sqft,
         notes: typeof item.notes === 'string' ? item.notes : null,
         isAutoDetected: Boolean(item.isAutoDetected),

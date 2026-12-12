@@ -33,7 +33,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 
-export type QuotationWorkType = 'DETAIL' | 'SHORT' | 'FURNITURE' | 'ELECTRICAL'
+export type QuotationWorkType = 'DETAIL' | 'SHORT' | 'FURNITURE' | 'ELECTRICAL' | 'ADDITIONAL'
 
 export interface DayInfo {
   dayName: string
@@ -68,11 +68,13 @@ export interface DetectedLeadWork {
 
 export interface ReportItem {
   id?: string
-  leadId: string
+  leadId: string | null
   leadName: string
+  customLeadName?: string | null
   clientId?: string | null
   phone?: string | null
   workType: QuotationWorkType
+  customWorkType?: string | null
   sqft: number
   notes?: string | null
   isAutoDetected?: boolean
@@ -115,6 +117,10 @@ const WORK_TYPE_CONFIG: Record<
     label: 'Electrical Quotation',
     badgeClass: 'bg-purple-500/10 text-purple-600 border-purple-200 dark:border-purple-900',
   },
+  ADDITIONAL: {
+    label: 'Additional Work',
+    badgeClass: 'bg-slate-500/10 text-slate-700 border-slate-300 dark:text-slate-300 dark:border-slate-700',
+  },
 }
 
 export function DailyWorkReportModal({
@@ -137,6 +143,15 @@ export function DailyWorkReportModal({
   const [selectedManualLead, setSelectedManualLead] = useState<LeadSearchResult | null>(null)
   const [manualWorkType, setManualWorkType] = useState<QuotationWorkType>('DETAIL')
   const [manualSqft, setManualSqft] = useState<string>('')
+
+  // Additional Work modal state
+  const [additionalModalOpen, setAdditionalModalOpen] = useState(false)
+  const [additionalLeadQuery, setAdditionalLeadQuery] = useState('')
+  const [additionalSearchResults, setAdditionalSearchResults] = useState<LeadSearchResult[]>([])
+  const [additionalSelectedLead, setAdditionalSelectedLead] = useState<LeadSearchResult | null>(null)
+  const [additionalWorkTypeInput, setAdditionalWorkTypeInput] = useState('')
+  const [additionalSqftInput, setAdditionalSqftInput] = useState('')
+  const [additionalNotesInput, setAdditionalNotesInput] = useState('')
 
   // Fetch report data for selected date
   const fetchDayData = async (dateKey?: string) => {
@@ -197,6 +212,31 @@ export function DailyWorkReportModal({
     return () => clearTimeout(timer)
   }, [searchQuery])
 
+  // Debounced search for Additional Work modal
+  useEffect(() => {
+    const q = additionalLeadQuery.trim()
+    if (q.length < 2) {
+      setAdditionalSearchResults([])
+      return
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/quotation/daily-work/search-leads?q=${encodeURIComponent(q)}`,
+        )
+        const data = await res.json()
+        if (data.success) {
+          setAdditionalSearchResults(data.leads || [])
+        }
+      } catch (err) {
+        console.error(err)
+      }
+    }, 300)
+
+    return () => clearTimeout(timer)
+  }, [additionalLeadQuery])
+
   // Add a suggested lead to report
   const handleAddSuggested = (suggested: DetectedLeadWork) => {
     const exists = currentEntries.some(
@@ -242,28 +282,33 @@ export function DailyWorkReportModal({
     toast.success(`Added all ${newItems.length} suggested leads to today's report`)
   }
 
-  // Add manually searched lead
+  // Add manually searched or custom lead
   const handleAddManualLead = () => {
-    if (!selectedManualLead) {
-      toast.error('Please select a lead first')
+    const customName = searchQuery.trim()
+    if (!selectedManualLead && !customName) {
+      toast.error('Please select a lead or enter a custom lead name')
       return
     }
 
-    const exists = currentEntries.some(
-      (e) => e.leadId === selectedManualLead.id && e.workType === manualWorkType,
-    )
-    if (exists) {
-      toast.info('This lead and work type is already in today’s report')
-      return
+    if (selectedManualLead) {
+      const exists = currentEntries.some(
+        (e) => e.leadId === selectedManualLead.id && e.workType === manualWorkType,
+      )
+      if (exists) {
+        toast.info('This lead and work type is already in today’s report')
+        return
+      }
     }
 
-    const parsedSqft = Number(manualSqft) || selectedManualLead.defaultSqft || 0
+    const parsedSqft = Number(manualSqft) || selectedManualLead?.defaultSqft || 0
+    const leadName = selectedManualLead ? selectedManualLead.name : customName
 
     const newItem: ReportItem = {
-      leadId: selectedManualLead.id,
-      leadName: selectedManualLead.name,
-      clientId: selectedManualLead.clientId,
-      phone: selectedManualLead.phone,
+      leadId: selectedManualLead ? selectedManualLead.id : null,
+      leadName,
+      customLeadName: selectedManualLead ? null : customName,
+      clientId: selectedManualLead?.clientId ?? null,
+      phone: selectedManualLead?.phone ?? null,
       workType: manualWorkType,
       sqft: parsedSqft,
       isAutoDetected: false,
@@ -272,8 +317,49 @@ export function DailyWorkReportModal({
     setCurrentEntries((prev) => [...prev, newItem])
     setSelectedManualLead(null)
     setSearchQuery('')
+    setSearchResults([])
     setManualSqft('')
-    toast.success(`Added ${selectedManualLead.name} to report`)
+    toast.success(`Added ${leadName} to report`)
+  }
+
+  // Add Additional Work entry from modal
+  const handleAddAdditionalWork = () => {
+    const leadName = additionalSelectedLead
+      ? additionalSelectedLead.name
+      : additionalLeadQuery.trim()
+    const customWork = additionalWorkTypeInput.trim()
+
+    if (!leadName) {
+      toast.error('Please select a lead or enter a custom lead name')
+      return
+    }
+    if (!customWork) {
+      toast.error('Please enter what type of work you did')
+      return
+    }
+
+    const newItem: ReportItem = {
+      leadId: additionalSelectedLead ? additionalSelectedLead.id : null,
+      leadName,
+      customLeadName: additionalSelectedLead ? null : leadName,
+      clientId: additionalSelectedLead?.clientId ?? null,
+      phone: additionalSelectedLead?.phone ?? null,
+      workType: 'ADDITIONAL',
+      customWorkType: customWork,
+      sqft: Math.max(0, Number(additionalSqftInput) || 0),
+      notes: additionalNotesInput.trim() || null,
+      isAutoDetected: false,
+    }
+
+    setCurrentEntries((prev) => [...prev, newItem])
+    setAdditionalModalOpen(false)
+    setAdditionalSelectedLead(null)
+    setAdditionalLeadQuery('')
+    setAdditionalSearchResults([])
+    setAdditionalWorkTypeInput('')
+    setAdditionalSqftInput('')
+    setAdditionalNotesInput('')
+    toast.success(`Added "${customWork}" for ${leadName}`)
   }
 
   // Update sqft for a row (the single editable user field!)
@@ -305,7 +391,9 @@ export function DailyWorkReportModal({
           userId,
           entries: currentEntries.map((e) => ({
             leadId: e.leadId,
+            customLeadName: e.customLeadName || null,
             workType: e.workType,
+            customWorkType: e.customWorkType || null,
             sqft: e.sqft,
             notes: e.notes || null,
             isAutoDetected: e.isAutoDetected,
@@ -333,6 +421,7 @@ export function DailyWorkReportModal({
   const totalDaySqft = currentEntries.reduce((sum, item) => sum + (Number(item.sqft) || 0), 0)
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden sm:rounded-xl">
         {/* Modal Header */}
@@ -462,19 +551,29 @@ export function DailyWorkReportModal({
 
               {/* Section 2: Manual Search & Add Bar */}
               <div className="rounded-xl border bg-muted/10 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                      Manually Add Lead (If not auto-detected)
+                      Add Lead (System or Custom Name)
                     </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setAdditionalModalOpen(true)}
+                      className="h-7 text-xs gap-1 border-amber-300 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:border-amber-800 dark:text-amber-300"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Additional Work
+                    </Button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    {/* Lead Search Input */}
+                    {/* Lead Search / Custom Name Input */}
                     <div className="sm:col-span-6 relative">
                       <div className="relative">
                         <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                         <Input
-                          placeholder="Search lead by name, phone, or client ID..."
+                          placeholder="Search lead or type any custom lead name..."
                           value={selectedManualLead ? selectedManualLead.name : searchQuery}
                           onChange={(e) => {
                             setSelectedManualLead(null)
@@ -485,8 +584,8 @@ export function DailyWorkReportModal({
                       </div>
 
                       {/* Dropdown Results */}
-                      {searchResults.length > 0 && !selectedManualLead && (
-                        <div className="absolute left-0 right-0 top-10 z-50 rounded-lg border bg-popover shadow-lg max-h-48 overflow-y-auto divide-y divide-border">
+                      {(searchResults.length > 0 || searchQuery.trim().length > 0) && !selectedManualLead && (
+                        <div className="absolute left-0 right-0 top-10 z-50 rounded-lg border bg-popover shadow-lg max-h-56 overflow-y-auto divide-y divide-border">
                           {searchResults.map((lead) => (
                             <div
                               key={lead.id}
@@ -512,6 +611,15 @@ export function DailyWorkReportModal({
                               ) : null}
                             </div>
                           ))}
+                          {searchQuery.trim().length > 0 && (
+                            <div
+                              onClick={handleAddManualLead}
+                              className="p-2.5 hover:bg-amber-500/10 cursor-pointer flex items-center justify-between text-xs text-amber-700 dark:text-amber-300 font-medium"
+                            >
+                              <span>Use custom lead name: &ldquo;{searchQuery.trim()}&rdquo;</span>
+                              <Plus className="h-3.5 w-3.5" />
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -550,9 +658,10 @@ export function DailyWorkReportModal({
                       <Button
                         type="button"
                         size="sm"
-                        disabled={!selectedManualLead}
+                        disabled={!selectedManualLead && !searchQuery.trim()}
                         onClick={handleAddManualLead}
                         className="w-full h-9 text-xs"
+                        title="Add to report"
                       >
                         <Plus className="h-4 w-4" />
                       </Button>
@@ -608,17 +717,24 @@ export function DailyWorkReportModal({
                                 <div className="space-y-0.5">
                                   <div className="flex items-center gap-1.5">
                                     <span className="font-semibold text-foreground">{entry.leadName}</span>
-                                    <Link
-                                      href={`/quotation-team/leads/${entry.leadId}`}
-                                      target="_blank"
-                                      className="text-muted-foreground hover:text-primary transition-colors"
-                                      title="Open Workspace"
-                                    >
-                                      <ExternalLink className="h-3 w-3" />
-                                    </Link>
+                                    {entry.leadId ? (
+                                      <Link
+                                        href={`/quotation-team/leads/${entry.leadId}`}
+                                        target="_blank"
+                                        className="text-muted-foreground hover:text-primary transition-colors"
+                                        title="Open Workspace"
+                                      >
+                                        <ExternalLink className="h-3 w-3" />
+                                      </Link>
+                                    ) : (
+                                      <Badge variant="outline" className="text-[9px] px-1.5 py-0">
+                                        Custom Lead
+                                      </Badge>
+                                    )}
                                   </div>
                                   <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
                                     {entry.clientId && <span>Client ID: {entry.clientId}</span>}
+                                    {entry.notes && <span>{entry.notes}</span>}
                                     {entry.isAutoDetected && (
                                       <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-medium">
                                         <Sparkles className="h-2.5 w-2.5" /> Auto-detected
@@ -632,7 +748,9 @@ export function DailyWorkReportModal({
                                 <span
                                   className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium border ${config.badgeClass}`}
                                 >
-                                  {config.label}
+                                  {entry.workType === 'ADDITIONAL' && entry.customWorkType
+                                    ? entry.customWorkType
+                                    : config.label}
                                 </span>
                               </td>
 
@@ -723,5 +841,115 @@ export function DailyWorkReportModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <Dialog open={additionalModalOpen} onOpenChange={setAdditionalModalOpen}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-base font-bold">Add Additional Work</DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground">
+            Record any other work you completed today for a system lead or an unregistered client.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 py-2">
+          <div className="space-y-1.5 relative">
+            <label className="text-xs font-medium text-foreground">
+              Lead / Client Name <span className="text-red-500">*</span>
+            </label>
+            <Input
+              placeholder="Search system lead or type any custom name..."
+              value={additionalSelectedLead ? additionalSelectedLead.name : additionalLeadQuery}
+              onChange={(e) => {
+                setAdditionalSelectedLead(null)
+                setAdditionalLeadQuery(e.target.value)
+              }}
+              className="text-xs h-9"
+            />
+            {additionalSearchResults.length > 0 && !additionalSelectedLead && (
+              <div className="absolute left-0 right-0 top-[62px] z-50 rounded-lg border bg-popover shadow-lg max-h-44 overflow-y-auto divide-y divide-border">
+                {additionalSearchResults.map((lead) => (
+                  <div
+                    key={lead.id}
+                    onClick={() => {
+                      setAdditionalSelectedLead(lead)
+                      setAdditionalSearchResults([])
+                      if (lead.defaultSqft && !additionalSqftInput) {
+                        setAdditionalSqftInput(String(lead.defaultSqft))
+                      }
+                    }}
+                    className="p-2 hover:bg-accent cursor-pointer flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-foreground">{lead.name}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {lead.phone || lead.clientId || 'Lead ID: ' + lead.id.slice(-6)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              Type of Work <span className="text-red-500">*</span>
+            </label>
+            <Input
+              placeholder="e.g. 3D Revision, Site Measurement, Client Meeting, BOQ Update..."
+              value={additionalWorkTypeInput}
+              onChange={(e) => setAdditionalWorkTypeInput(e.target.value)}
+              className="text-xs h-9"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              Square Feet (Optional)
+            </label>
+            <Input
+              type="number"
+              min="0"
+              placeholder="0 (leave blank if not applicable)"
+              value={additionalSqftInput}
+              onChange={(e) => setAdditionalSqftInput(e.target.value)}
+              className="text-xs h-9"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-foreground">
+              Notes (Optional)
+            </label>
+            <Input
+              placeholder="Any short details..."
+              value={additionalNotesInput}
+              onChange={(e) => setAdditionalNotesInput(e.target.value)}
+              className="text-xs h-9"
+            />
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setAdditionalModalOpen(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleAddAdditionalWork}
+          >
+            <Plus className="h-3.5 w-3.5 mr-1" />
+            Add to Report
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   )
 }

@@ -5,8 +5,10 @@ import { recalculateQuotationUserPerformance } from '@/lib/quotation-performance
 export { QuotationWorkType }
 
 export interface DailyWorkEntryInput {
-  leadId: string
+  leadId?: string | null
+  customLeadName?: string | null
   workType: QuotationWorkType
+  customWorkType?: string | null
   sqft: number
   notes?: string | null
   isAutoDetected?: boolean
@@ -392,8 +394,14 @@ export async function saveDailyWorkReport(
   const saturday = getCycleSaturday(workDate)
   const weekKey = formatDateKey(saturday)
 
-  // Validate leads exist
-  const leadIds = Array.from(new Set(entries.map((e) => e.leadId)))
+  // Validate leads exist for entries linked to a system lead
+  const leadIds = Array.from(
+    new Set(
+      entries
+        .map((e) => (typeof e.leadId === 'string' ? e.leadId.trim() : ''))
+        .filter((id) => id.length > 0),
+    ),
+  )
   if (leadIds.length > 0) {
     const existingLeads = await prisma.lead.findMany({
       where: { id: { in: leadIds } },
@@ -407,18 +415,33 @@ export async function saveDailyWorkReport(
     }
   }
 
-  // Clean entries: ensure sqft >= 0
-  const cleanEntries = entries.map((entry) => ({
-    userId,
-    leadId: entry.leadId,
-    workDate,
-    dateKey,
-    weekKey,
-    workType: entry.workType,
-    sqft: Math.max(0, Number(entry.sqft) || 0),
-    isAutoDetected: Boolean(entry.isAutoDetected),
-    notes: entry.notes?.trim() || null,
-  }))
+  // Clean entries: ensure sqft >= 0 and either leadId or customLeadName is present
+  const cleanEntries = entries
+    .map((entry) => {
+      const leadId = typeof entry.leadId === 'string' && entry.leadId.trim().length > 0
+        ? entry.leadId.trim()
+        : null
+      const customLeadName = !leadId && typeof entry.customLeadName === 'string' && entry.customLeadName.trim().length > 0
+        ? entry.customLeadName.trim()
+        : null
+      const customWorkType = entry.workType === 'ADDITIONAL' && typeof entry.customWorkType === 'string' && entry.customWorkType.trim().length > 0
+        ? entry.customWorkType.trim()
+        : null
+      return {
+        userId,
+        leadId,
+        customLeadName,
+        workDate,
+        dateKey,
+        weekKey,
+        workType: entry.workType,
+        customWorkType,
+        sqft: Math.max(0, Number(entry.sqft) || 0),
+        isAutoDetected: Boolean(entry.isAutoDetected),
+        notes: entry.notes?.trim() || null,
+      }
+    })
+    .filter((entry) => entry.leadId !== null || entry.customLeadName !== null)
 
   const saved = await prisma.$transaction(async (tx) => {
     // Delete existing entries for this user on this day
