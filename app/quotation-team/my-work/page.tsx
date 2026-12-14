@@ -927,78 +927,30 @@ export default function QuotationTeamMyWorkPage() {
           }
         }}
       >
-        <DialogContent>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Submit Quotation Work</DialogTitle>
+            <DialogTitle>Confirm Quotation Work Finished</DialogTitle>
             <DialogDescription>
-              Send the completed quotation details to the assigned Senior CRM
-              Review Center. The lead will move to Quotation Completed and leave
-              the Budget Queue until approval.
+              Confirm that the quotation work for <strong>{submitLead?.name}</strong> is finished. No file upload is required because the quotation is already saved in the software.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <p className="text-sm font-medium">
-              Work details for {submitLead?.name} (optional)
-            </p>
+          <div className="space-y-2 py-2">
+            <label htmlFor="quotation-team-submit-note" className="text-xs font-medium text-foreground">
+              Note (optional)
+            </label>
             <Textarea
-              rows={5}
+              id="quotation-team-submit-note"
+              rows={3}
               value={submitNote}
               onChange={(event) => setSubmitNote(event.target.value)}
-              placeholder="Add optional notes for Senior CRM review..."
+              placeholder="Optional note for Senior CRM review..."
             />
-          </div>
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Attachments (optional)</p>
-            <div className="space-y-1">
-              <p className="text-xs text-muted-foreground">Choose quotation file type and budget for each attachment</p>
-              {submitAttachments.map((attachment, index) => (
-                <div key={attachment.id} className="space-y-2 rounded-md border p-3">
-                  <p className="text-xs font-medium text-muted-foreground">Attachment {index + 1}</p>
-                  <select
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    value={attachment.quotationType}
-                    onChange={(event) => setSubmitAttachments((prev) => prev.map((item) => item.id === attachment.id ? { ...item, quotationType: event.target.value as QuotationFileType } : item))}
-                  >
-                    <option value="MIXED">Mix</option>
-                    <option value="PREMIUM">Premium</option>
-                    <option value="PLATINUM">Platinum</option>
-                    <option value="LUXURY">Luxury</option>
-                  </select>
-                  <Input type="text" inputMode="decimal" placeholder="e.g. 300000" value={attachment.budget} onChange={(event) => setSubmitAttachments((prev) => prev.map((item) => item.id === attachment.id ? { ...item, budget: event.target.value } : item))} />
-                  <Input type="file" onChange={(event) => setSubmitAttachments((prev) => prev.map((item) => item.id === attachment.id ? { ...item, file: event.target.files?.[0] ?? null } : item))} />
-                  <Button type="button" variant="outline" size="sm" onClick={() => setSubmitAttachments((prev) => prev.filter((item) => item.id !== attachment.id))}>Remove</Button>
-                </div>
-              ))}
-              <Button type="button" variant="secondary" onClick={() => setSubmitAttachments((prev) => [...prev, { id: crypto.randomUUID(), file: null, quotationType: "PREMIUM", budget: "" }])}>Add Attachment</Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Supported for quotation submit: PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, TXT, CSV, and CAD files when needed.
-            </p>
-
-            {(() => {
-              const targetRev = submitLead?.nextVersionNumber || ((submitLead?.quotationSubmissions?.length ?? 0) + 1);
-              const versionLabel = submitLead?.isPostAgreement
-                ? `Quotation Revision ${targetRev}`
-                : `Quotation Version ${targetRev}`;
-              if (!submitConfirmStep) return null;
-              return (
-                <div className="rounded-lg border border-purple-300 bg-purple-50 dark:bg-purple-950/40 p-3 space-y-2">
-                  <div className="flex items-center gap-2 font-semibold text-purple-900 dark:text-purple-200 text-sm">
-                    <AlertCircle className="h-4 w-4 text-purple-600 shrink-0" />
-                    <span>Are you sure to save it as {versionLabel} file?</span>
-                  </div>
-                  <p className="text-xs text-purple-700 dark:text-purple-300">
-                    The uploaded quotation files and data will be archived as <strong>{versionLabel}</strong> and submitted to the Senior CRM Review Center.
-                  </p>
-                </div>
-              );
-            })()}
           </div>
           <DialogFooter className="gap-2">
             <Button
               type="button"
-              variant="outline"
-              disabled={Boolean(busyId) || uploadingFiles}
+              variant="ghost"
+              disabled={Boolean(busyId)}
               onClick={() => {
                 setSubmitLead(null);
                 setSubmitNote("");
@@ -1008,54 +960,14 @@ export default function QuotationTeamMyWorkPage() {
             >
               Cancel
             </Button>
-            {(() => {
-              const targetRev = submitLead?.nextVersionNumber || ((submitLead?.quotationSubmissions?.length ?? 0) + 1);
-              const versionLabel = submitLead?.isPostAgreement
-                ? `Quotation Revision ${targetRev}`
-                : `Quotation Version ${targetRev}`;
-
-              if (!submitConfirmStep) {
-                return (
-                  <Button
-                    type="button"
-                    disabled={Boolean(busyId)}
-                    className={submitLead?.isPostAgreement ? "bg-purple-700 hover:bg-purple-800 text-white font-semibold" : ""}
-                    onClick={() => {
-                      const validAttachments = submitAttachments.filter((item) => item.file);
-                      const parsedBudgets = validAttachments.map((item) => Number(item.budget.trim().replace(/,/g, "")));
-                      if (parsedBudgets.some((budget) => Number.isNaN(budget) || budget <= 0)) {
-                        toast.error("Please enter a valid positive budget for each attached file");
-                        return;
-                      }
-                      setSubmitConfirmStep(true);
-                    }}
-                  >
-                    Submit as {versionLabel}
-                  </Button>
-                );
-              }
-
-              return (
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={Boolean(busyId) || uploadingFiles}
-                    onClick={() => setSubmitConfirmStep(false)}
-                  >
-                    Back
-                  </Button>
-                  <Button
-                    type="button"
-                    className="bg-purple-700 hover:bg-purple-800 text-white font-bold"
-                    disabled={Boolean(busyId) || uploadingFiles}
-                    onClick={() => void submitQuotationWork()}
-                  >
-                    {uploadingFiles ? "Uploading files..." : busyId ? "Submitting..." : `Yes, Save as ${versionLabel}`}
-                  </Button>
-                </div>
-              );
-            })()}
+            <Button
+              type="button"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+              disabled={Boolean(busyId)}
+              onClick={() => void submitQuotationWork()}
+            >
+              {busyId ? "Submitting..." : "Confirm Work Finished"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
