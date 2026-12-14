@@ -32,6 +32,7 @@ model Lead {
   initialAgreementValue  Float?
   activeAgreementSubmissionId String?
   isSiteWorkActive       Boolean                     @default(false)
+  isSiteWorkDisabled     Boolean                     @default(false)
   siteWorkStartedAt      DateTime?
   activities             ActivityLog[]
   agreementValueLogs     AgreementValueLog[]

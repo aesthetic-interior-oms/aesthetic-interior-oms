@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import {
   AlertCircle,
   AlertTriangle,
+  Ban,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -26,6 +27,7 @@ import {
   Phone,
   Plus,
   Receipt,
+  RotateCcw,
   Save,
   Search,
   Trash2,
@@ -110,6 +112,7 @@ type AgreementLead = {
   siteEngineerAssignee?: Staff | null
   siteEngineerAssignees?: Staff[]
   isSiteWorkActive?: boolean
+  isSiteWorkDisabled?: boolean
   siteWorkStartedAt?: string | null
   latestSiteWorkRequest?: {
     id: string
@@ -747,6 +750,8 @@ export function AgreementLeadsBoard({
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null)
   const [canAssignBoq, setCanAssignBoq] = useState(false)
   const [canRequestSiteWork, setCanRequestSiteWork] = useState(false)
+  const [canToggleSiteWork, setCanToggleSiteWork] = useState(false)
+  const [togglingSiteWorkLeadId, setTogglingSiteWorkLeadId] = useState<string | null>(null)
   const [updatingAgreementTypeLeadId, setUpdatingAgreementTypeLeadId] = useState<string | null>(null)
   const [viewingRevisionsLead, setViewingRevisionsLead] = useState<AgreementLead | null>(null)
   const tableScrollRef = useRef<HTMLDivElement>(null)
@@ -821,7 +826,9 @@ export function AgreementLeadsBoard({
         const deptNames = Array.isArray(payload?.userDepartments)
           ? payload.userDepartments.map((e) => e?.department?.name ?? '').filter(Boolean)
           : []
-        const isAdmin = deptNames.some((d) => d.toUpperCase() === 'ADMIN')
+        const isAdmin =
+          deptNames.some((d) => d.toUpperCase() === 'ADMIN') ||
+          roleNames.some((r) => r.trim().toUpperCase() === 'ADMIN')
         const isSrCrm = deptNames.some((d) => d.toUpperCase() === 'SR_CRM')
         const isBoqLeader = roleNames.some((r) => r.trim().toUpperCase() === 'BOQ_TEAM_LEADER')
         const isPc =
@@ -836,12 +843,14 @@ export function AgreementLeadsBoard({
         if (active) {
           setCanAssignBoq(isAdmin || isSrCrm || isBoqLeader || isPc)
           setCanRequestSiteWork((isAdmin || isSrCrm) && !isPcPath)
+          setCanToggleSiteWork(isAdmin || isPc)
         }
       })
       .catch(() => {
         if (active) {
           setCanAssignBoq(false)
           setCanRequestSiteWork(false)
+          setCanToggleSiteWork(false)
         }
       })
     return () => { active = false }
@@ -1026,6 +1035,36 @@ export function AgreementLeadsBoard({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to assign BOQ staff')
     } finally { setSavingBoqId(null) }
+  }
+
+  const handleToggleSiteWork = async (lead: AgreementLead, disabled: boolean) => {
+    setTogglingSiteWorkLeadId(lead.id)
+    try {
+      const response = await fetch(`/api/agreement-leads/${lead.id}/site-work`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabled }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error ?? 'Failed to update site work status')
+      }
+      setLeads((prev) =>
+        prev.map((item) =>
+          item.id === lead.id
+            ? { ...item, isSiteWorkDisabled: Boolean(payload.data?.isSiteWorkDisabled) }
+            : item,
+        ),
+      )
+      toast.success(
+        payload.message ??
+          (disabled ? 'Site work disabled for this project.' : 'Site work re-enabled for this project.'),
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update site work status')
+    } finally {
+      setTogglingSiteWorkLeadId(null)
+    }
   }
 
   const downloadDetailQuotation = async (lead: AgreementLead) => {
@@ -1576,85 +1615,133 @@ export function AgreementLeadsBoard({
                         {/* 7c. Site Work Execution */}
                         <TableCell className="align-top py-3.5">
                           <div className="space-y-1.5 min-w-[170px]">
-                            {lead.isSiteWorkActive ? (
-                              <div className="space-y-1">
-                                <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-[11px] font-semibold">
-                                  <HardHat className="h-3 w-3" />
-                                  Site Work Active
+                            {lead.isSiteWorkDisabled ? (
+                              <div className="space-y-1.5">
+                                <Badge variant="outline" className="border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 gap-1 text-[11px] font-semibold">
+                                  <Ban className="h-3 w-3" />
+                                  Site Work Disabled
                                 </Badge>
-                                {lead.siteEngineerAssignees && lead.siteEngineerAssignees.length > 0 ? (
-                                  <div className="text-[11px] text-muted-foreground leading-tight">
-                                    <span className="font-medium text-foreground">SE: </span>
-                                    {lead.siteEngineerAssignees.map((se) => se.fullName).join(', ')}
-                                  </div>
-                                ) : lead.siteEngineerAssignee ? (
-                                  <div className="text-[11px] text-muted-foreground leading-tight">
-                                    <span className="font-medium text-foreground">SE: </span>
-                                    {lead.siteEngineerAssignee.fullName}
-                                  </div>
-                                ) : (
-                                  <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
-                                    <AlertCircle className="h-3 w-3" />
-                                    <span>Pending SE Assignment</span>
+                                {canToggleSiteWork && (
+                                  <div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={togglingSiteWorkLeadId === lead.id}
+                                      onClick={() => handleToggleSiteWork(lead, false)}
+                                      className="h-6 px-2 text-[11px] font-medium border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                                    >
+                                      {togglingSiteWorkLeadId === lead.id ? (
+                                        <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                                      ) : (
+                                        <RotateCcw className="h-3 w-3 mr-1" />
+                                      )}
+                                      Re-enable Site Work
+                                    </Button>
                                   </div>
                                 )}
                               </div>
-                            ) : lead.latestSiteWorkRequest?.status === 'PENDING' ? (
-                              <div className="space-y-1">
-                                <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 gap-1 text-[11px] font-semibold">
-                                  <Clock className="h-3 w-3" />
-                                  Pending PC Review
-                                </Badge>
-                                <p className="text-[10px] text-muted-foreground">
-                                  Requested {new Date(lead.latestSiteWorkRequest.createdAt).toLocaleDateString()}
-                                </p>
-                              </div>
-                            ) : lead.latestSiteWorkRequest?.status === 'REJECTED' ? (
-                              <div className="space-y-1">
-                                <Badge variant="outline" className="border-red-400 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300 gap-1 text-[11px] font-semibold">
-                                  <XCircle className="h-3 w-3" />
-                                  Site Work Declined
-                                </Badge>
-                                <div className="flex items-center gap-1 text-[11px]">
-                                  <Button
-                                    size="sm"
-                                    variant="link"
-                                    onClick={() => setViewingRejectionLead(lead)}
-                                    className="h-auto p-0 text-[11px] text-red-600 dark:text-red-400 font-medium underline"
-                                  >
-                                    View Reason
-                                  </Button>
-                                  <span className="text-muted-foreground">•</span>
-                                  <Button
-                                    size="sm"
-                                    variant="link"
-                                    onClick={() => {
-                                      setSiteWorkRequestLead(lead)
-                                      setSiteWorkNote('')
-                                    }}
-                                    className="h-auto p-0 text-[11px] text-blue-600 dark:text-blue-400 font-medium underline"
-                                  >
-                                    Re-request
-                                  </Button>
-                                </div>
-                              </div>
-                            ) : canRequestSiteWork ? (
-                              <div>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => {
-                                    setSiteWorkRequestLead(lead)
-                                    setSiteWorkNote('')
-                                  }}
-                                  className="h-7 px-2.5 text-xs font-semibold border-blue-300 text-blue-800 bg-blue-50/70 hover:bg-blue-100 dark:border-blue-800 dark:text-blue-300 dark:bg-blue-950/40"
-                                >
-                                  <HardHat className="h-3.5 w-3.5 mr-1 text-blue-600" />
-                                  Request Site Work
-                                </Button>
-                              </div>
                             ) : (
-                              <span className="text-[11px] text-muted-foreground/60 italic">—</span>
+                              <>
+                                {lead.isSiteWorkActive ? (
+                                  <div className="space-y-1">
+                                    <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-[11px] font-semibold">
+                                      <HardHat className="h-3 w-3" />
+                                      Site Work Active
+                                    </Badge>
+                                    {lead.siteEngineerAssignees && lead.siteEngineerAssignees.length > 0 ? (
+                                      <div className="text-[11px] text-muted-foreground leading-tight">
+                                        <span className="font-medium text-foreground">SE: </span>
+                                        {lead.siteEngineerAssignees.map((se) => se.fullName).join(', ')}
+                                      </div>
+                                    ) : lead.siteEngineerAssignee ? (
+                                      <div className="text-[11px] text-muted-foreground leading-tight">
+                                        <span className="font-medium text-foreground">SE: </span>
+                                        {lead.siteEngineerAssignee.fullName}
+                                      </div>
+                                    ) : (
+                                      <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
+                                        <AlertCircle className="h-3 w-3" />
+                                        <span>Pending SE Assignment</span>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : lead.latestSiteWorkRequest?.status === 'PENDING' ? (
+                                  <div className="space-y-1">
+                                    <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 gap-1 text-[11px] font-semibold">
+                                      <Clock className="h-3 w-3" />
+                                      Pending PC Review
+                                    </Badge>
+                                    <p className="text-[10px] text-muted-foreground">
+                                      Requested {new Date(lead.latestSiteWorkRequest.createdAt).toLocaleDateString()}
+                                    </p>
+                                  </div>
+                                ) : lead.latestSiteWorkRequest?.status === 'REJECTED' ? (
+                                  <div className="space-y-1">
+                                    <Badge variant="outline" className="border-red-400 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300 gap-1 text-[11px] font-semibold">
+                                      <XCircle className="h-3 w-3" />
+                                      Site Work Declined
+                                    </Badge>
+                                    <div className="flex items-center gap-1 text-[11px]">
+                                      <Button
+                                        size="sm"
+                                        variant="link"
+                                        onClick={() => setViewingRejectionLead(lead)}
+                                        className="h-auto p-0 text-[11px] text-red-600 dark:text-red-400 font-medium underline"
+                                      >
+                                        View Reason
+                                      </Button>
+                                      <span className="text-muted-foreground">•</span>
+                                      <Button
+                                        size="sm"
+                                        variant="link"
+                                        onClick={() => {
+                                          setSiteWorkRequestLead(lead)
+                                          setSiteWorkNote('')
+                                        }}
+                                        className="h-auto p-0 text-[11px] text-blue-600 dark:text-blue-400 font-medium underline"
+                                      >
+                                        Re-request
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : canRequestSiteWork ? (
+                                  <div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setSiteWorkRequestLead(lead)
+                                        setSiteWorkNote('')
+                                      }}
+                                      className="h-7 px-2.5 text-xs font-semibold border-blue-300 text-blue-800 bg-blue-50/70 hover:bg-blue-100 dark:border-blue-800 dark:text-blue-300 dark:bg-blue-950/40"
+                                    >
+                                      <HardHat className="h-3.5 w-3.5 mr-1 text-blue-600" />
+                                      Request Site Work
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-muted-foreground/60 italic">—</span>
+                                )}
+
+                                {canToggleSiteWork && (
+                                  <div>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={togglingSiteWorkLeadId === lead.id}
+                                      onClick={() => handleToggleSiteWork(lead, true)}
+                                      className="h-6 px-2 text-[11px] font-medium text-red-700 hover:text-red-900 hover:bg-red-100/60 dark:text-red-400 dark:hover:bg-red-950/40"
+                                    >
+                                      {togglingSiteWorkLeadId === lead.id ? (
+                                        <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                                      ) : (
+                                        <Ban className="h-3 w-3 mr-1" />
+                                      )}
+                                      Disable Site Work
+                                    </Button>
+                                  </div>
+                                )}
+                              </>
                             )}
                           </div>
                         </TableCell>

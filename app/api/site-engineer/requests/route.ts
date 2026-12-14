@@ -142,6 +142,7 @@ export async function POST(request: NextRequest) {
         id: true,
         name: true,
         isSiteWorkActive: true,
+        isSiteWorkDisabled: true,
         agreementType: true,
         agreementValue: true,
       },
@@ -151,6 +152,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Lead not found' },
         { status: 404 },
+      )
+    }
+
+    if (lead.isSiteWorkDisabled) {
+      return NextResponse.json(
+        { success: false, error: 'Site work is currently disabled for this project.' },
+        { status: 400 },
       )
     }
 

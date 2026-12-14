@@ -99,6 +99,7 @@ export async function GET(request: NextRequest) {
         agreementValue: true,
         accountStatus: true,
         isSiteWorkActive: true,
+        isSiteWorkDisabled: true,
         siteWorkStartedAt: true,
         updated_at: true,
         siteWorkRequests: {
@@ -218,6 +219,7 @@ export async function GET(request: NextRequest) {
         updatedAt: lead.updated_at.toISOString(),
         detailQuotationAvailable: Boolean(detailDraft),
         isSiteWorkActive: Boolean(lead.isSiteWorkActive),
+        isSiteWorkDisabled: Boolean(lead.isSiteWorkDisabled),
         siteWorkStartedAt: lead.siteWorkStartedAt ? lead.siteWorkStartedAt.toISOString() : null,
         latestSiteWorkRequest: lead.siteWorkRequests[0]
           ? {

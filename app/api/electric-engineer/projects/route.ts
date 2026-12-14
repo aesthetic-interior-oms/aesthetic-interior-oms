@@ -66,6 +66,7 @@ export async function GET() {
 
     const where = {
       ...agreementFilter,
+      isSiteWorkDisabled: false,
     }
 
     const electricianAliases = getDepartmentNameAliases('ELECTRICIAN')

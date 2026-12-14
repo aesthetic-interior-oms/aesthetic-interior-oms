@@ -77,6 +77,7 @@ export async function GET() {
 
     const projects = await prisma.lead.findMany({
       where: {
+        isSiteWorkDisabled: false,
         stage: {
           notIn: [LeadStage.CLOSED, LeadStage.VISIT_CANCELLED],
         },

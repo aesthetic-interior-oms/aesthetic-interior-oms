@@ -71,6 +71,7 @@ export async function GET(request: NextRequest) {
     const where = {
       ...agreementFilter,
       ...ongoingCondition,
+      isSiteWorkDisabled: false,
       ...(!isSiteEngineerLeaderOrAdmin
         ? {
             assignments: {

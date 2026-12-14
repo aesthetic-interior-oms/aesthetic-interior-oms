@@ -82,7 +82,7 @@ export async function GET() {
     const [leads, electricEngineersList] = await Promise.all([
       prisma.lead.findMany({
         where: {
-          AND: [agreementFilter, ongoingCondition],
+          AND: [agreementFilter, ongoingCondition, { isSiteWorkDisabled: false }],
         },
         select: {
           id: true,
