@@ -14,6 +14,7 @@ import {
   Download,
   Edit2,
   ExternalLink,
+  FileText,
   GripVertical,
   History,
   Loader2,
@@ -24,6 +25,7 @@ import {
   SaveAll,
   Send,
   Trash2,
+  Upload,
 } from 'lucide-react'
 import {
   copyFloorToClipboard,
@@ -37,6 +39,7 @@ import {
 } from '@/lib/quotation-clipboard'
 import { QuotationClipboardBanner } from '@/components/crm/quotation/quotation-clipboard-banner'
 import { toast } from '@/components/ui/sonner'
+import type { ParsedDetailQuotationResult } from '@/lib/detail-quotation-importer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -239,6 +242,14 @@ export function QuotationMaker({
   // Short versions for Import modal
   const [shortVersionsList, setShortVersionsList] = useState<VersionSummary[]>([])
   const [loadingShortVersions, setLoadingShortVersions] = useState(false)
+
+  // Import Word / PDF / Excel dialog
+  const [importFileDialogOpen, setImportFileDialogOpen] = useState(false)
+  const [importFileName, setImportFileName] = useState<string | null>(null)
+  const [importFileError, setImportFileError] = useState<string | null>(null)
+  const [parsedFileImport, setParsedFileImport] = useState<ParsedDetailQuotationResult | null>(null)
+  const [importFileMode, setImportFileMode] = useState<'replace' | 'append'>('replace')
+  const [importingDetailFile, setImportingDetailFile] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -1849,6 +1860,22 @@ return (
                 Quotation Versions
               </Button>
             ) : null}
+            {canEdit ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setImportFileError(null)
+                  setParsedFileImport(null)
+                  setImportFileName(null)
+                  setImportFileDialogOpen(true)
+                }}
+                title="Import floors, areas/rooms, and products from Word (.docx), PDF (.pdf), or Excel (.xlsx/.xls/.csv)"
+              >
+                <Upload className="mr-1.5 h-4 w-4" />
+                Import Word / PDF / Excel
+              </Button>
+            ) : null}
             {floors.length > 0 && (
               <Button
                 type="button"
@@ -2559,6 +2586,234 @@ return (
               Cancel
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Dialog: Import Word / PDF / Excel ── */}
+      <Dialog open={importFileDialogOpen} onOpenChange={setImportFileDialogOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-primary" />
+              Import Detail Quotation (Word / PDF / Excel)
+            </DialogTitle>
+            <DialogDescription>
+              Upload a Detail Quotation file (.docx, .pdf, .xlsx, .xls, or .csv) with columns SL, NAME, MATERIALS, QTY SFT, UNIT PRICE, TOTAL. Floors, areas/rooms, products, and materials will be detected automatically.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-sm">
+            <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border p-4 bg-muted/20">
+              <label htmlFor="detail-quotation-import-input" className="text-xs font-semibold">
+                Select Word, PDF, or Excel File
+              </label>
+              <Input
+                id="detail-quotation-import-input"
+                type="file"
+                accept=".docx,.pdf,.xlsx,.xls,.csv"
+                disabled={importingDetailFile}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  if (!file) return
+                  setImportingDetailFile(true)
+                  setImportFileError(null)
+                  setImportFileName(file.name)
+                  try {
+                    const formData = new FormData()
+                    formData.append('file', file)
+                    const response = await fetch('/api/quotation/import-detail-parse', {
+                      method: 'POST',
+                      body: formData,
+                    })
+                    const payload = await response.json()
+                    if (!response.ok || !payload?.success || !payload?.data) {
+                      throw new Error(payload?.error ?? 'Failed to parse file.')
+                    }
+                    setParsedFileImport(payload.data as ParsedDetailQuotationResult)
+                  } catch (err) {
+                    setParsedFileImport(null)
+                    setImportFileError(
+                      err instanceof Error ? err.message : 'Failed to parse the uploaded file.',
+                    )
+                  } finally {
+                    setImportingDetailFile(false)
+                    e.target.value = ''
+                  }
+                }}
+                className="cursor-pointer bg-background"
+              />
+              {importFileName ? (
+                <p className="text-xs text-muted-foreground">
+                  Selected: <span className="font-medium text-foreground">{importFileName}</span>
+                </p>
+              ) : null}
+            </div>
+
+            {importingDetailFile ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Extracting floors, rooms, products, and materials...
+              </div>
+            ) : null}
+
+            {importFileError ? (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                {importFileError}
+              </div>
+            ) : null}
+
+            {parsedFileImport ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary">{parsedFileImport.stats.floorCount} Floors</Badge>
+                  <Badge variant="secondary">{parsedFileImport.stats.areaCount} Rooms / Areas</Badge>
+                  <Badge variant="secondary">{parsedFileImport.stats.itemCount} Products</Badge>
+                  <Badge variant="outline">
+                    Parsed Total: ৳ {parsedFileImport.stats.computedTotal.toLocaleString('en-IN')}
+                  </Badge>
+                  {parsedFileImport.stats.fileGrandTotal !== null ? (
+                    <Badge
+                      variant={
+                        Math.abs(parsedFileImport.stats.computedTotal - parsedFileImport.stats.fileGrandTotal) <= 5
+                          ? 'default'
+                          : 'destructive'
+                      }
+                    >
+                      File Total: ৳ {parsedFileImport.stats.fileGrandTotal.toLocaleString('en-IN')}
+                    </Badge>
+                  ) : null}
+                </div>
+
+                {(parsedFileImport.clientName || parsedFileImport.quotationDate || parsedFileImport.subject) ? (
+                  <div className="rounded-md border bg-muted/20 p-2.5 text-xs space-y-0.5">
+                    {parsedFileImport.clientName ? (
+                      <p><span className="font-semibold">Client:</span> {parsedFileImport.clientName}</p>
+                    ) : null}
+                    {parsedFileImport.clientAddress ? (
+                      <p><span className="font-semibold">Address:</span> {parsedFileImport.clientAddress}</p>
+                    ) : null}
+                    {parsedFileImport.quotationDate ? (
+                      <p><span className="font-semibold">Date:</span> {parsedFileImport.quotationDate}</p>
+                    ) : null}
+                    {parsedFileImport.subject ? (
+                      <p><span className="font-semibold">Subject:</span> {parsedFileImport.subject}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="max-h-56 overflow-y-auto rounded-md border p-3 space-y-2 text-xs">
+                  {parsedFileImport.sections.map((floor) => {
+                    const floorAreas = parsedFileImport.areas.filter((a) => a.floorId === floor.id)
+                    return (
+                      <div key={floor.id} className="space-y-1">
+                        <p className="font-bold text-primary">{floor.name}</p>
+                        <div className="pl-3 space-y-1">
+                          {floorAreas.map((area) => {
+                            const areaItems = parsedFileImport.lineItems.filter((item) => item.areaId === area.id)
+                            return (
+                              <div key={area.id} className="flex items-center justify-between text-muted-foreground">
+                                <span className="font-medium text-foreground">{area.name}</span>
+                                <span>{areaItems.length} item(s)</span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="flex items-center gap-4 text-xs pt-1">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="detail-import-mode"
+                      checked={importFileMode === 'replace'}
+                      onChange={() => setImportFileMode('replace')}
+                    />
+                    <span>Replace current quotation</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="detail-import-mode"
+                      checked={importFileMode === 'append'}
+                      onChange={() => setImportFileMode('append')}
+                    />
+                    <span>Append floors &amp; rooms to current quotation</span>
+                  </label>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setImportFileDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={!parsedFileImport}
+              onClick={() => {
+                if (!parsedFileImport) return
+                setContent((prev) => {
+                  const base =
+                    prev ??
+                    withDetailQuotationDefaults({
+                      version: 1,
+                      documentType: 'detail',
+                      templateKey: 'standard',
+                      sections: [],
+                      areas: [],
+                      lineItems: [],
+                      discountPercent: 0,
+                      discountAmount: 0,
+                      taxPercent: 0,
+                      notes: '',
+                      terms: '',
+                    })
+
+                  if (importFileMode === 'append') {
+                    const baseOrder = base.sections.length
+                    const appendedSections = parsedFileImport.sections.map((s, idx) => ({
+                      ...s,
+                      sortOrder: baseOrder + idx + 1,
+                    }))
+                    return normalizeQuotationContent(
+                      withDetailQuotationDefaults({
+                        ...base,
+                        sections: [...base.sections, ...appendedSections],
+                        areas: [...(base.areas ?? []), ...parsedFileImport.areas],
+                        lineItems: [...base.lineItems, ...parsedFileImport.lineItems],
+                      }),
+                    )
+                  }
+
+                  return normalizeQuotationContent(
+                    withDetailQuotationDefaults({
+                      ...base,
+                      quotationDate: parsedFileImport.quotationDate ?? base.quotationDate,
+                      subject: parsedFileImport.subject ?? base.subject,
+                      introLetter: parsedFileImport.introLetter ?? base.introLetter,
+                      terms: parsedFileImport.terms ?? base.terms,
+                      sections: parsedFileImport.sections,
+                      areas: parsedFileImport.areas,
+                      lineItems: parsedFileImport.lineItems,
+                    }),
+                  )
+                })
+                toast.success(
+                  `Imported ${parsedFileImport.stats.floorCount} floor(s), ${parsedFileImport.stats.areaCount} room(s), and ${parsedFileImport.stats.itemCount} item(s). Remember to save!`,
+                )
+                setImportFileDialogOpen(false)
+                setParsedFileImport(null)
+                setImportFileName(null)
+                setImportFileError(null)
+              }}
+            >
+              Apply to Detail Quotation
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
