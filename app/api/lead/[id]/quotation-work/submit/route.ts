@@ -310,6 +310,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
           id: leadId,
           OR: [
             { subStatus: LeadSubStatus.QUOTATION_WORKING },
+            ...(isAdminOrSr
+              ? [
+                  { subStatus: LeadSubStatus.QUOTATION_ASSIGNED },
+                  { subStatus: LeadSubStatus.QUOTATION_CORRECTION },
+                ]
+              : []),
             { stage: { in: Array.from(POST_AGREEMENT_STAGES) } },
             { agreementType: { not: null } },
           ],

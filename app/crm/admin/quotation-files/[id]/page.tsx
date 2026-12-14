@@ -1,12 +1,23 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react'
 import { CrmPageHeader } from '@/components/crm/shared/page-header'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { toast } from '@/components/ui/sonner'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { QuotationWorkspace } from '@/components/crm/quotation/quotation-workspace'
 import { buildDetailPreviewUrl } from '@/lib/detail-quotation-preview-sync'
 import { buildShortPreviewUrl } from '@/lib/short-quotation-preview-sync'
@@ -42,29 +53,59 @@ export default function AdminQuotationBuilderPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lead, setLead] = useState<LeadDetail | null>(null)
+  const [submitDialogOpen, setSubmitDialogOpen] = useState(false)
+  const [submitNote, setSubmitNote] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const loadLead = useCallback(async () => {
+    if (!leadId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const response = await fetch(`/api/lead/${leadId}`, { cache: 'no-store' })
+      const payload = await response.json()
+      if (!response.ok || !payload?.success || !payload?.data) {
+        throw new Error(payload?.error ?? 'Failed to load lead')
+      }
+      setLead(payload.data as LeadDetail)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load lead')
+      setLead(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [leadId])
 
   useEffect(() => {
-    const loadLead = async () => {
-      if (!leadId) return
-      setLoading(true)
-      setError(null)
-      try {
-        const response = await fetch(`/api/lead/${leadId}`, { cache: 'no-store' })
-        const payload = await response.json()
-        if (!response.ok || !payload?.success || !payload?.data) {
-          throw new Error(payload?.error ?? 'Failed to load lead')
-        }
-        setLead(payload.data as LeadDetail)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load lead')
-        setLead(null)
-      } finally {
-        setLoading(false)
-      }
-    }
-
     void loadLead()
-  }, [leadId])
+  }, [loadLead])
+
+  const handleConfirmSubmitWork = async () => {
+    if (!lead) return
+    setSubmitting(true)
+    try {
+      const response = await fetch(`/api/lead/${lead.id}/quotation-work/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          note: submitNote.trim() || null,
+          files: [],
+        }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error ?? 'Failed to submit quotation work')
+      }
+      toast.success('Quotation work marked as finished and submitted.')
+      setSubmitDialogOpen(false)
+      setSubmitNote('')
+      await loadLead()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to submit quotation work')
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -74,13 +115,35 @@ export default function AdminQuotationBuilderPage() {
       />
 
       <main className="mx-auto max-w-[1440px] px-6 py-6 space-y-4">
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Button asChild variant="outline" size="sm" className="gap-1.5">
             <Link href="/crm/admin/quotation-files">
               <ArrowLeft className="h-3.5 w-3.5" />
               Back to Quotation Files
             </Link>
           </Button>
+
+          {lead ? (
+            <div className="flex items-center gap-2.5">
+              {lead.subStatus ? (
+                <Badge variant={lead.subStatus === 'QUOTATION_COMPLETED' ? 'default' : 'secondary'}>
+                  {lead.subStatus.replace(/_/g, ' ')}
+                </Badge>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                onClick={() => {
+                  setSubmitNote('')
+                  setSubmitDialogOpen(true)
+                }}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Submit Work
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         {loading ? (
@@ -209,6 +272,59 @@ export default function AdminQuotationBuilderPage() {
           </>
         ) : null}
       </main>
+
+      <Dialog open={submitDialogOpen} onOpenChange={setSubmitDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Confirm Quotation Work Finished</DialogTitle>
+            <DialogDescription>
+              Confirm that the quotation work for <strong>{lead?.name ?? 'this lead'}</strong> is finished. No file upload is required because the quotation is already saved in the software.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 py-2">
+            <label htmlFor="admin-quotation-submit-note" className="text-xs font-medium text-foreground">
+              Note (optional)
+            </label>
+            <Textarea
+              id="admin-quotation-submit-note"
+              placeholder="Optional submission note..."
+              value={submitNote}
+              onChange={(e) => setSubmitNote(e.target.value)}
+              rows={3}
+            />
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={submitting}
+              onClick={() => setSubmitDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={submitting}
+              className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+              onClick={() => void handleConfirmSubmitWork()}
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Confirm Work Finished
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
