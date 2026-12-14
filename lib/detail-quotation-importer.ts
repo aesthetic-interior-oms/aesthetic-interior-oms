@@ -266,18 +266,26 @@ function buildDetailQuotationFromRows(input: {
     return area
   }
 
+  const isFinishingOrElectricalItem = (name: string) =>
+    /\b(wall\s*paint|blank\s*wall|electric|wiring|lighting|paint)\b/i.test(name)
+
+  const getOrCreateFinishingSection = (): QuotationSection => {
+    const existing = sections.find((s) => s.sectionType === 'FINISHING_ELECTRICAL')
+    if (existing) return existing
+    const section: QuotationSection = {
+      id: `floor-${crypto.randomUUID()}`,
+      name: 'Finishing & Electrical Works',
+      sortOrder: sections.length + 1,
+      sectionType: 'FINISHING_ELECTRICAL',
+    }
+    sections.push(section)
+    sectionByName.set('FINISHING & ELECTRICAL WORKS', section)
+    return section
+  }
+
   let computedTotal = 0
 
   for (const row of input.rows) {
-    const floorName = row.explicitFloor?.trim() || 'First Floor'
-    const floor = getOrCreateFloor(floorName)
-
-    const { areaName, productName } = row.explicitArea
-      ? { areaName: row.explicitArea.trim(), productName: row.name.replace(/\s+/g, ' ').trim() }
-      : splitAreaAndProduct(row.name)
-
-    const area = getOrCreateArea(floor.id, areaName)
-
     const normalizedQtyRaw = row.qty.replace(/\s+/g, '').trim()
     const isPackage = /^(package|lumpsum|ls)$/i.test(normalizedQtyRaw)
     const isDashQty = /^[-–—]+$/.test(normalizedQtyRaw) || normalizedQtyRaw === ''
@@ -288,7 +296,71 @@ function buildDetailQuotationFromRows(input: {
     const priceNum = isPackage || isDashPrice ? null : parseNumber(row.unitPrice)
     const totalNum = isDashTotal ? null : parseNumber(row.total)
 
-    const isElectrical = /\b(electric|wiring|lighting)\b/i.test(productName)
+    const rawProductName = row.name.replace(/\s+/g, ' ').trim()
+    const matchedRoom = row.explicitArea
+      ? { areaName: row.explicitArea.trim(), productName: rawProductName }
+      : splitAreaAndProduct(rawProductName)
+
+    const isFinishingElectrical =
+      isFinishingOrElectricalItem(rawProductName) ||
+      (matchedRoom.areaName === 'General & Finishing' && (isDashQty || (qtyNum === null && !isPackage)))
+
+    if (isFinishingElectrical) {
+      const feSection = getOrCreateFinishingSection()
+      let unit: 'sqft' | 'ls' = 'sqft'
+      let quantity = 0
+      let rate = 0
+      let amount = 0
+      let priceOnRequest = false
+
+      if (isPackage) {
+        unit = 'ls'
+        quantity = 1
+        rate = totalNum ?? 0
+        amount = totalNum ?? 0
+      } else if (qtyNum === null && priceNum === null && totalNum === null) {
+        unit = 'ls'
+        quantity = 0
+        rate = 0
+        amount = 0
+        priceOnRequest = true
+      } else if (qtyNum === null && priceNum !== null) {
+        unit = 'sqft'
+        quantity = 0
+        rate = priceNum
+        amount = totalNum ?? 0
+      } else {
+        unit = 'sqft'
+        quantity = qtyNum ?? 0
+        rate = priceNum ?? 0
+        amount = totalNum ?? Math.round(quantity * rate)
+      }
+
+      computedTotal += amount
+
+      lineItems.push({
+        id: `item-${crypto.randomUUID()}`,
+        sectionId: feSection.id,
+        areaId: undefined,
+        serialNo: parseNumber(row.sl) ?? lineItems.length + 1,
+        description: rawProductName,
+        materials: row.materials.trim() || undefined,
+        unit,
+        priceOnRequest,
+        rate,
+        quantity,
+        amount,
+        included: true,
+        isCustom: true,
+        isFinishingElectrical: true,
+      })
+      continue
+    }
+
+    const floorName = row.explicitFloor?.trim() || 'First Floor'
+    const floor = getOrCreateFloor(floorName)
+    const area = getOrCreateArea(floor.id, matchedRoom.areaName)
+    const productName = matchedRoom.productName
 
     let unit: 'sqft' | 'ls' = 'sqft'
     let quantity = 0
@@ -308,7 +380,6 @@ function buildDetailQuotationFromRows(input: {
       amount = 0
       priceOnRequest = true
     } else if (qtyNum === null && priceNum !== null) {
-      // Rate-only item like "Wall Paint" (rate 45 or 65, qty blank/----)
       unit = 'sqft'
       quantity = 0
       rate = priceNum
@@ -336,9 +407,20 @@ function buildDetailQuotationFromRows(input: {
       amount,
       included: true,
       isCustom: true,
-      isFinishingElectrical: isElectrical || undefined,
+      isFinishingElectrical: undefined,
     })
   }
+
+  // Ensure Finishing & Electrical Works section is sorted last
+  sections.sort((a, b) => {
+    const aIsFE = a.sectionType === 'FINISHING_ELECTRICAL' ? 1 : 0
+    const bIsFE = b.sectionType === 'FINISHING_ELECTRICAL' ? 1 : 0
+    if (aIsFE !== bIsFE) return aIsFE - bIsFE
+    return a.sortOrder - b.sortOrder
+  })
+  sections.forEach((s, idx) => {
+    s.sortOrder = idx + 1
+  })
 
   // Extract Terms & Condition / Footer text
   const filteredFooter = input.footerLines.filter(
@@ -367,69 +449,97 @@ function buildDetailQuotationFromRows(input: {
 export async function parseDetailDocxBuffer(buffer: Buffer): Promise<ParsedDetailQuotationResult> {
   const { value: html } = await mammoth.convertToHtml({ buffer })
 
-  const tableMatch = html.match(/<table[\s\S]*?<\/table>/i)
-  if (!tableMatch) {
+  const tableMatches = Array.from(html.matchAll(/<table[\s\S]*?<\/table>/gi))
+  if (tableMatches.length === 0) {
     throw new Error('Could not find a quotation table in this Word (.docx) file.')
   }
 
-  const beforeTableHtml = html.slice(0, tableMatch.index ?? 0)
-  const tableHtml = tableMatch[0]
-  const afterTableHtml = html.slice((tableMatch.index ?? 0) + tableHtml.length)
-
-  const headerLines = htmlToLines(beforeTableHtml).split('\n').filter(Boolean)
-  const footerLines = htmlToLines(afterTableHtml).split('\n').filter(Boolean)
-
-  const trMatches = tableHtml.match(/<tr[\s\S]*?<\/tr>/gi) ?? []
+  const headerLines: string[] = []
+  const footerLines: string[] = []
   const rows: ExtractedDetailRow[] = []
   let fileGrandTotal: number | null = null
-  let foundHeader = false
+  let foundQuotationTable = false
+  let lastQuotationTableEnd = 0
+  let cursor = 0
 
-  for (const tr of trMatches) {
-    const cellMatches = tr.match(/<t[hd][\s\S]*?<\/t[hd]>/gi) ?? []
-    const cells = cellMatches.map((cell) => htmlToLines(cell))
-    if (cells.length === 0) continue
-
-    const joinedUpper = cells.map((c) => c.toUpperCase()).join(' | ')
-    if (!foundHeader && joinedUpper.includes('SL') && joinedUpper.includes('NAME')) {
-      foundHeader = true
-      continue
+  for (const match of tableMatches) {
+    const tableHtml = match[0]
+    const tableStart = match.index ?? 0
+    const betweenText = htmlToLines(html.slice(cursor, tableStart)).split('\n').filter(Boolean)
+    if (!foundQuotationTable) {
+      headerLines.push(...betweenText)
     }
-    if (!foundHeader) continue
+    cursor = tableStart + tableHtml.length
 
-    // Check Total / Grand Total row
-    if (cells.some((c) => /^(TOTAL|GRAND\s*TOTAL)$/i.test(c.trim()))) {
-      const lastNum = [...cells].reverse().map(parseNumber).find((n) => n !== null)
-      if (lastNum !== undefined && lastNum !== null) {
-        fileGrandTotal = lastNum
+    const trMatches = tableHtml.match(/<tr[\s\S]*?<\/tr>/gi) ?? []
+    let tableHasHeader = false
+    for (const tr of trMatches) {
+      const cellMatches = tr.match(/<t[hd][\s\S]*?<\/t[hd]>/gi) ?? []
+      const cells = cellMatches.map((cell) => htmlToLines(cell))
+      if (cells.length === 0) continue
+
+      const joinedUpper = cells.map((c) => c.toUpperCase()).join(' | ')
+      if (joinedUpper.includes('SL') && joinedUpper.includes('NAME')) {
+        foundQuotationTable = true
+        tableHasHeader = true
+        lastQuotationTableEnd = cursor
+        continue
       }
-      continue
-    }
 
-    const sl = cells[0] ?? ''
-    const name = cells[1] ?? ''
-    const materials = cells[2] ?? ''
-    const qty = cells[3] ?? ''
-    const unitPrice = cells[4] ?? ''
-    const total = cells[5] ?? ''
+      if (!foundQuotationTable) {
+        // Non-quotation layout table before the main quotation table (e.g. header/address)
+        headerLines.push(...cells.flatMap((c) => c.split('\n')).filter(Boolean))
+        continue
+      }
 
-    if (/^\d+$/.test(sl.trim()) && name.trim()) {
-      rows.push({
-        sl: sl.trim(),
-        name: name.trim(),
-        materials: materials.trim(),
-        qty: qty.trim(),
-        unitPrice: unitPrice.trim(),
-        total: total.trim(),
-      })
-    } else if (rows.length > 0 && (name || materials)) {
-      // Continuation row across page break
-      const prev = rows[rows.length - 1]
-      if (name) prev.name = `${prev.name} ${name}`.trim()
-      if (materials) prev.materials = `${prev.materials}\n${materials}`.trim()
-      if (qty && !prev.qty) prev.qty = qty.trim()
-      if (unitPrice && !prev.unitPrice) prev.unitPrice = unitPrice.trim()
-      if (total && !prev.total) prev.total = total.trim()
+      if (!tableHasHeader && cells.length < 4) {
+        continue
+      }
+
+      lastQuotationTableEnd = cursor
+
+      // Check Total / Grand Total row
+      if (cells.some((c) => /^(TOTAL|GRAND\s*TOTAL)$/i.test(c.trim()))) {
+        const lastNum = [...cells].reverse().map(parseNumber).find((n) => n !== null)
+        if (lastNum !== undefined && lastNum !== null) {
+          fileGrandTotal = lastNum
+        }
+        continue
+      }
+
+      const sl = cells[0] ?? ''
+      const name = cells[1] ?? ''
+      const materials = cells[2] ?? ''
+      const qty = cells[3] ?? ''
+      const unitPrice = cells[4] ?? ''
+      const total = cells[5] ?? ''
+
+      if (/^\d+$/.test(sl.trim()) && name.trim()) {
+        rows.push({
+          sl: sl.trim(),
+          name: name.trim(),
+          materials: materials.trim(),
+          qty: qty.trim(),
+          unitPrice: unitPrice.trim(),
+          total: total.trim(),
+        })
+      } else if (rows.length > 0 && (name || materials)) {
+        const prev = rows[rows.length - 1]
+        if (name) prev.name = `${prev.name} ${name}`.trim()
+        if (materials) prev.materials = `${prev.materials}\n${materials}`.trim()
+        if (qty && !prev.qty) prev.qty = qty.trim()
+        if (unitPrice && !prev.unitPrice) prev.unitPrice = unitPrice.trim()
+        if (total && !prev.total) prev.total = total.trim()
+      }
     }
+  }
+
+  if (!foundQuotationTable || rows.length === 0) {
+    throw new Error('Could not find the quotation table (SL, NAME, MATERIALS, QTY, UNIT PRICE, TOTAL) in this Word (.docx) file.')
+  }
+
+  if (lastQuotationTableEnd < html.length) {
+    footerLines.push(...htmlToLines(html.slice(lastQuotationTableEnd)).split('\n').filter(Boolean))
   }
 
   return buildDetailQuotationFromRows({ headerLines, rows, footerLines, fileGrandTotal })
@@ -660,10 +770,10 @@ export async function parseDetailPdfBuffer(buffer: Buffer): Promise<ParsedDetail
         continue
       }
 
-      // Check for Total row at end of table
-      if (/^Total\b/i.test(fullLineText)) {
+      // Check for Total / Grand Total row at end of table (no SL number, has "Total" label and a numeric total)
+      if (/^(GRAND\s*)?TOTAL\b/i.test(fullLineText) || /\bTOTAL\s+[\d,]+$/i.test(fullLineText)) {
         const nums = line.items.map((i) => parseNumber(i.str)).filter((n): n is number => n !== null)
-        if (nums.length > 0) {
+        if (nums.length > 0 && !/^\d{1,3}\s/.test(fullLineText)) {
           fileGrandTotal = nums[nums.length - 1]
           tableEnded = true
           continue

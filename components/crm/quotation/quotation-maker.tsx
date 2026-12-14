@@ -2703,21 +2703,32 @@ return (
 
                 <div className="max-h-56 overflow-y-auto rounded-md border p-3 space-y-2 text-xs">
                   {parsedFileImport.sections.map((floor) => {
+                    const isFE = floor.sectionType === 'FINISHING_ELECTRICAL'
                     const floorAreas = parsedFileImport.areas.filter((a) => a.floorId === floor.id)
+                    const feItems = isFE
+                      ? parsedFileImport.lineItems.filter((item) => item.sectionId === floor.id)
+                      : []
                     return (
                       <div key={floor.id} className="space-y-1">
                         <p className="font-bold text-primary">{floor.name}</p>
-                        <div className="pl-3 space-y-1">
-                          {floorAreas.map((area) => {
-                            const areaItems = parsedFileImport.lineItems.filter((item) => item.areaId === area.id)
-                            return (
-                              <div key={area.id} className="flex items-center justify-between text-muted-foreground">
-                                <span className="font-medium text-foreground">{area.name}</span>
-                                <span>{areaItems.length} item(s)</span>
-                              </div>
-                            )
-                          })}
-                        </div>
+                        {isFE ? (
+                          <div className="pl-3 flex items-center justify-between text-muted-foreground">
+                            <span className="font-medium text-foreground">Electrical &amp; Finishing Items</span>
+                            <span>{feItems.length} item(s)</span>
+                          </div>
+                        ) : (
+                          <div className="pl-3 space-y-1">
+                            {floorAreas.map((area) => {
+                              const areaItems = parsedFileImport.lineItems.filter((item) => item.areaId === area.id)
+                              return (
+                                <div key={area.id} className="flex items-center justify-between text-muted-foreground">
+                                  <span className="font-medium text-foreground">{area.name}</span>
+                                  <span>{areaItems.length} item(s)</span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
                       </div>
                     )
                   })}
@@ -2774,17 +2785,36 @@ return (
                     })
 
                   if (importFileMode === 'append') {
+                    const existingFE = base.sections.find(
+                      (s) => s.sectionType === 'FINISHING_ELECTRICAL' || s.name === 'Finishing & Electrical Works',
+                    )
+                    const importedFE = parsedFileImport.sections.find(
+                      (s) => s.sectionType === 'FINISHING_ELECTRICAL',
+                    )
                     const baseOrder = base.sections.length
-                    const appendedSections = parsedFileImport.sections.map((s, idx) => ({
-                      ...s,
-                      sortOrder: baseOrder + idx + 1,
-                    }))
+                    const nonFESections = parsedFileImport.sections.filter(
+                      (s) => s.sectionType !== 'FINISHING_ELECTRICAL',
+                    )
+                    const appendedSections = [
+                      ...nonFESections.map((s, idx) => ({
+                        ...s,
+                        sortOrder: baseOrder + idx + 1,
+                      })),
+                      ...(importedFE && !existingFE
+                        ? [{ ...importedFE, sortOrder: baseOrder + nonFESections.length + 1 }]
+                        : []),
+                    ]
+                    const remappedLines = parsedFileImport.lineItems.map((item) =>
+                      existingFE && importedFE && item.sectionId === importedFE.id
+                        ? { ...item, sectionId: existingFE.id }
+                        : item,
+                    )
                     return normalizeQuotationContent(
                       withDetailQuotationDefaults({
                         ...base,
                         sections: [...base.sections, ...appendedSections],
                         areas: [...(base.areas ?? []), ...parsedFileImport.areas],
-                        lineItems: [...base.lineItems, ...parsedFileImport.lineItems],
+                        lineItems: [...base.lineItems, ...remappedLines],
                       }),
                     )
                   }
