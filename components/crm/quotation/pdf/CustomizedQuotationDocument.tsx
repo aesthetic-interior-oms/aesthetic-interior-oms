@@ -495,7 +495,9 @@ export function CustomizedQuotationDocument({
       line.unit === 'nos'
         ? `${line.quantity.toLocaleString()} Nos`
         : line.unit === 'sqft'
-          ? `${line.quantity.toLocaleString()} Sft`
+          ? line.quantity > 0
+            ? line.quantity.toLocaleString()
+            : '—'
           : line.unit === 'ls'
             ? '1 Ls'
             : line.quantity > 0
