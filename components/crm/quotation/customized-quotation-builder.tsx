@@ -982,7 +982,7 @@ export function CustomizedQuotationBuilder({
           </span>
         </CardHeader>
         <CardContent className="p-4 space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
                 Client Name:
@@ -1013,6 +1013,21 @@ export function CustomizedQuotationBuilder({
                 />
               ) : (
                 <span className="text-xs">{activeContent.clientAddress}</span>
+              )}
+            </div>
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
+                Quotation Date:
+              </label>
+              {canEdit ? (
+                <Input
+                  type="date"
+                  value={activeContent.quotationDate ?? ''}
+                  onChange={(e) => setActiveContent((prev) => (prev ? { ...prev, quotationDate: e.target.value } : prev))}
+                  className="h-8 text-xs font-medium"
+                />
+              ) : (
+                <span className="text-xs font-medium">{activeContent.quotationDate || 'N/A'}</span>
               )}
             </div>
           </div>
@@ -1047,7 +1062,7 @@ export function CustomizedQuotationBuilder({
               <Textarea
                 value={activeContent.introLetter}
                 onChange={(e) => setActiveContent((prev) => (prev ? { ...prev, introLetter: e.target.value } : prev))}
-                placeholder="We are delighted to partner with you on transforming your residence into an aesthetic, thoughtfully designed space..."
+                placeholder="Optional intro letter (leave empty to keep it empty on PDF)"
                 rows={3}
                 className="text-xs leading-relaxed"
               />

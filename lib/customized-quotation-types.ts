@@ -66,7 +66,7 @@ export type CustomizedQuotationTotals = {
 export const DEFAULT_CUSTOMIZED_TITLE = 'Quotation'
 export const DEFAULT_CUSTOMIZED_SUBJECT = 'Quotation for Customize section work'
 
-export const DEFAULT_CUSTOMIZED_INTRO = `We are delighted to partner with you on transforming your residence into an aesthetic, thoughtfully designed space. Separate cost estimates have been provided for each room to give you a clear breakdown of the budget and scope.`
+export const DEFAULT_CUSTOMIZED_INTRO = ''
 
 export const DEFAULT_CUSTOMIZED_PAYMENT_TERMS = `Mode of Payment:
 1. 60% advance payment upon signing the work order.

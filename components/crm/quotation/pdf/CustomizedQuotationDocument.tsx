@@ -25,6 +25,7 @@ const GOLD = '#a57c00'
 const PAGE_SIDE_PADDING = 7
 const BDT_SYMBOL = '৳'
 const DETAIL_ROW_LINE_HEIGHT = 1.15
+const DETAIL_ROW_VERTICAL_PADDING = 3
 
 const styles = StyleSheet.create({
   page: {
@@ -207,11 +208,22 @@ const styles = StyleSheet.create({
 
   // Columns Widths matching Detail Quotation
   wSl: { width: '6%', textAlign: 'center' },
-  wName: { width: '20%' },
-  wMats: { width: '40%' },
+  wName: { width: '16%' },
+  wMats: { width: '44%' },
   wQty: { width: '10%', textAlign: 'center' },
-  wPrice: { width: '12%', textAlign: 'right', paddingRight: 4 },
-  wTotal: { width: '12%', textAlign: 'right', paddingRight: 4 },
+  wPrice: { width: '12%', textAlign: 'center' },
+  wTotal: { width: '12%', textAlign: 'center' },
+
+  // Materials matching Detail Quotation
+  matText: {
+    fontSize: 9,
+    color: '#444444',
+    lineHeight: DETAIL_ROW_LINE_HEIGHT,
+    marginBottom: 0,
+  },
+  matCell: {
+    lineHeight: DETAIL_ROW_LINE_HEIGHT,
+  },
 
   // Totals
   grandTotalRow: {
@@ -245,7 +257,6 @@ const styles = StyleSheet.create({
     textAlign: 'left',
     fontFamily: 'Noto Sans Bengali',
     fontWeight: 'bold',
-    textDecoration: 'underline',
   },
 
   // Footer Fixed
@@ -328,6 +339,109 @@ function formatCurrency(value: number) {
   return `${BDT_SYMBOL} ${formatTableAmount(value)}`
 }
 
+function softWrapPdfText(value: string | null | undefined, chunkSize = 14) {
+  if (!value) return ''
+  return value
+    .split(/(\s+)/)
+    .map((part) => {
+      if (/^\s+$/.test(part) || part.length <= chunkSize) return part
+      const chunks = part.match(new RegExp(`.{1,${chunkSize}}`, 'g')) ?? [part]
+      return chunks.join('\u200B')
+    })
+    .join('')
+}
+
+function splitPdfTableLines(value: string | null | undefined, lineLength: number) {
+  if (!value) return ['']
+  const rawLines = value.split(/\r?\n/)
+  if (rawLines.length === 0) return ['']
+
+  const result: string[] = []
+
+  for (const rawLine of rawLines) {
+    if (rawLine === '') {
+      result.push('')
+      continue
+    }
+
+    const words = rawLine.split(' ')
+    let current = ''
+
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]
+      const wordChunks =
+        word.length > lineLength
+          ? (word.match(new RegExp(`.{1,${lineLength}}`, 'g')) ?? [word])
+          : [word]
+
+      for (let j = 0; j < wordChunks.length; j++) {
+        const chunk = wordChunks[j]
+        if (!current) {
+          current = chunk
+        } else if (current.length + 1 + chunk.length > lineLength) {
+          result.push(current)
+          current = chunk
+        } else {
+          current = `${current} ${chunk}`
+        }
+      }
+    }
+
+    if (current || rawLine !== '') {
+      result.push(current)
+    }
+  }
+
+  return result.length > 0 ? result : ['']
+}
+
+function parseMarkdownBoldPdf(text: string, defaultBold = false) {
+  if (!text) return null
+  const parts = text.split(/(\*\*[^*]+\*\*)/g)
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+      return (
+        <Text key={idx} style={styles.bold}>
+          {softWrapPdfText(part.slice(2, -2))}
+        </Text>
+      )
+    }
+    return (
+      <Text key={idx} style={defaultBold ? styles.bold : {}}>
+        {softWrapPdfText(part)}
+      </Text>
+    )
+  })
+}
+
+function SingleMaterialLine({ text, isFirstRowAndEmpty }: { text: string; isFirstRowAndEmpty?: boolean }) {
+  if (!text) {
+    if (isFirstRowAndEmpty) {
+      return <Text wrap={false} style={styles.matText}>—</Text>
+    }
+    return <Text wrap={false} style={styles.matText}>{"\u00A0"}</Text>
+  }
+  const match = text.match(/^(\d{2}\.[^:]+:|[^:*]+:|\*[^:]+:)/)
+  const isWithoutWiring =
+    text.toLowerCase().includes('without supplying wiring') ||
+    text.toLowerCase().includes('without suppling wiring')
+  if (!match) {
+    return (
+      <Text wrap={false} style={styles.matText}>
+        {parseMarkdownBoldPdf(text, isWithoutWiring)}
+      </Text>
+    )
+  }
+  const prefix = match[1]
+  const rest = text.substring(prefix.length)
+  return (
+    <Text wrap={false} style={styles.matText}>
+      <Text style={styles.bold}>{softWrapPdfText(prefix)}</Text>
+      {parseMarkdownBoldPdf(rest, isWithoutWiring)}
+    </Text>
+  )
+}
+
 export function CustomizedQuotationDocument({
   content,
   totals,
@@ -354,7 +468,104 @@ export function CustomizedQuotationDocument({
   const areas = content.areas ?? []
   const lines = content.lineItems ?? []
 
-  let slCounter = 0
+  const lineSlMap = new Map<string, number>()
+  let slSeed = 0
+  for (const floor of floors) {
+    const floorAreas = areas.filter((a) => a.floorId === floor.id).sort((a, b) => a.sortOrder - b.sortOrder)
+    const floorLines = lines.filter((l) => l.sectionId === floor.id && l.included !== false)
+    if (floorLines.length === 0) continue
+    if (floorAreas.length > 0) {
+      for (const area of floorAreas) {
+        for (const line of floorLines.filter((l) => l.areaId === area.id)) {
+          slSeed += 1
+          lineSlMap.set(line.id, slSeed)
+        }
+      }
+    } else {
+      for (const line of floorLines) {
+        slSeed += 1
+        lineSlMap.set(line.id, slSeed)
+      }
+    }
+  }
+
+  const renderLineRows = (line: CustomizedQuotationContent['lineItems'][number], idx: number) => {
+    const slStr = String(lineSlMap.get(line.id) ?? idx + 1).padStart(2, '0')
+    const qtyDisplay =
+      line.unit === 'nos'
+        ? `${line.quantity.toLocaleString()} Nos`
+        : line.unit === 'sqft'
+          ? `${line.quantity.toLocaleString()} Sft`
+          : line.unit === 'ls'
+            ? '1 Ls'
+            : line.quantity > 0
+              ? `${line.quantity.toLocaleString()} ${line.unit}`
+              : '—'
+
+    const nameLines = splitPdfTableLines(line.description, 14)
+    const materialLines = splitPdfTableLines(line.materials, 50)
+    const priceTextRaw = line.rate > 0 ? formatTableAmount(line.rate) : '—'
+    const priceLines = splitPdfTableLines(priceTextRaw, 9)
+    const totalTextRaw = line.amount > 0 ? formatTableAmount(line.amount) : '—'
+    const totalLines = splitPdfTableLines(totalTextRaw, 9)
+    const tableLineCount = Math.max(nameLines.length, materialLines.length, priceLines.length, totalLines.length)
+    const rowCellStyle = {
+      paddingTop: DETAIL_ROW_VERTICAL_PADDING,
+      paddingBottom: DETAIL_ROW_VERTICAL_PADDING,
+    }
+
+    return Array.from({ length: tableLineCount }, (_, rowIndex) => {
+      const isFirstMaterialRow = rowIndex === 0
+      const isLastSubRow = rowIndex === tableLineCount - 1
+      const nameText = nameLines[rowIndex] ?? ''
+      const matText = materialLines[rowIndex] ?? ''
+      const priceText = priceLines[rowIndex] ?? ''
+      const totalText = totalLines[rowIndex] ?? ''
+
+      return (
+        <View
+          key={`${line.id}-${rowIndex}`}
+          wrap={false}
+          style={[
+            styles.tRow,
+            idx % 2 === 1 ? styles.tRowAlt : {},
+            !isLastSubRow ? { borderBottomWidth: 0 } : {},
+          ]}
+        >
+          <Text style={[styles.tdCol, styles.wSl, styles.bold, rowCellStyle]}>
+            {isFirstMaterialRow ? slStr : ''}
+          </Text>
+          <Text wrap={false} style={[styles.tdCol, styles.wName, rowCellStyle]}>
+            {nameText ? softWrapPdfText(nameText) : ''}
+          </Text>
+          <View style={[styles.tdCol, styles.wMats, styles.matCell, rowCellStyle]}>
+            <SingleMaterialLine
+              text={matText}
+              isFirstRowAndEmpty={isFirstMaterialRow && !line.materials?.trim()}
+            />
+          </View>
+          <Text style={[styles.tdCol, styles.wQty, rowCellStyle, { fontSize: 9 }]}>
+            {isFirstMaterialRow ? qtyDisplay : ''}
+          </Text>
+          <Text style={[styles.tdCol, styles.wPrice, rowCellStyle, { fontSize: 9 }]}>
+            {isFirstMaterialRow ? (priceText ? softWrapPdfText(priceText) : '') : ''}
+          </Text>
+          <Text
+            style={[
+              styles.tdCol,
+              styles.wTotal,
+              styles.tdColLast,
+              styles.bold,
+              { color: PRIMARY },
+              rowCellStyle,
+            ]}
+          >
+            {totalText ? softWrapPdfText(totalText) : ''}
+          </Text>
+        </View>
+      )
+    })
+  }
 
   return (
     <Document>
@@ -404,14 +615,15 @@ export function CustomizedQuotationDocument({
           {content.subject?.trim() || 'Quotation for Customize section work'}
         </Text>
 
-        {/* Dear Sir, & Intro Letter */}
-        <View style={{ marginBottom: 16 }}>
-          <Text style={[styles.metaText, styles.bold]}>Dear Sir,</Text>
-          <Text style={[styles.metaText, { textAlign: 'justify', lineHeight: 1.5 }]}>
-            {cleanIntro ||
-              'We are delighted to partner with you on transforming your residence into an aesthetic, thoughtfully designed space. Separate cost estimates have been provided for each room to give you a clear breakdown of the budget and scope.'}
-          </Text>
-        </View>
+        {/* Dear Sir, & Intro Letter (only rendered when provided) */}
+        {cleanIntro ? (
+          <View style={{ marginBottom: 16 }}>
+            <Text style={[styles.metaText, styles.bold]}>Dear Sir,</Text>
+            <Text style={[styles.metaText, { textAlign: 'justify', lineHeight: 1.5 }]}>
+              {cleanIntro}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Tables by Floor and Area */}
         {floors.map((floor) => {
@@ -448,76 +660,12 @@ export function CustomizedQuotationDocument({
                         </View>
                       ) : null}
 
-                      {areaLines.map((line, idx) => {
-                        slCounter += 1
-                        const slStr = String(slCounter).padStart(2, '0')
-                        const qtyDisplay =
-                          line.unit === 'nos'
-                            ? `${line.quantity.toLocaleString()} Nos`
-                            : line.unit === 'sqft'
-                              ? `${line.quantity.toLocaleString()} Sft`
-                              : line.unit === 'ls'
-                                ? '1 Ls'
-                                : line.quantity > 0
-                                  ? `${line.quantity.toLocaleString()} ${line.unit}`
-                                  : '—'
-
-                        return (
-                          <View
-                            key={line.id}
-                            style={[styles.tRow, idx % 2 === 1 ? styles.tRowAlt : {}]}
-                            wrap={false}
-                          >
-                            <Text style={[styles.tdCol, styles.wSl, styles.bold]}>{slStr}</Text>
-                            <Text style={[styles.tdCol, styles.wName, styles.bold]}>{line.description}</Text>
-                            <Text style={[styles.tdCol, styles.wMats]}>{line.materials || '—'}</Text>
-                            <Text style={[styles.tdCol, styles.wQty]}>{qtyDisplay}</Text>
-                            <Text style={[styles.tdCol, styles.wPrice]}>
-                              {line.rate > 0 ? formatTableAmount(line.rate) : '—'}
-                            </Text>
-                            <Text style={[styles.tdCol, styles.wTotal, styles.tdColLast, styles.bold, { color: PRIMARY }]}>
-                              {line.amount > 0 ? formatTableAmount(line.amount) : '—'}
-                            </Text>
-                          </View>
-                        )
-                      })}
+                      {areaLines.map((line, idx) => renderLineRows(line, idx))}
                     </View>
                   )
                 })
               ) : (
-                floorLines.map((line, idx) => {
-                  slCounter += 1
-                  const slStr = String(slCounter).padStart(2, '0')
-                  const qtyDisplay =
-                    line.unit === 'nos'
-                      ? `${line.quantity.toLocaleString()} Nos`
-                      : line.unit === 'sqft'
-                        ? `${line.quantity.toLocaleString()} Sft`
-                        : line.unit === 'ls'
-                          ? '1 Ls'
-                          : line.quantity > 0
-                            ? `${line.quantity.toLocaleString()} ${line.unit}`
-                            : '—'
-
-                  return (
-                    <View
-                      key={line.id}
-                      style={[styles.tRow, idx % 2 === 1 ? styles.tRowAlt : {}]}
-                      wrap={false}
-                    >
-                      <Text style={[styles.tdCol, styles.wSl, styles.bold]}>{slStr}</Text>
-                      <Text style={[styles.tdCol, styles.wName, styles.bold]}>{line.description}</Text>
-                      <Text style={[styles.tdCol, styles.wMats]}>{line.materials || '—'}</Text>
-                      <Text style={[styles.tdCol, styles.wQty]}>{qtyDisplay}</Text>
-                      <Text style={[styles.tdCol, styles.wPrice]}>
-                        {line.rate > 0 ? formatTableAmount(line.rate) : '—'}
-                      </Text>
-                      <Text style={[styles.tdCol, styles.wTotal, styles.tdColLast, styles.bold, { color: PRIMARY }]}>
-                        {line.amount > 0 ? formatTableAmount(line.amount) : '—'}
-                      </Text>
-                    </View>
-                  )
-                })
+                floorLines.map((line, idx) => renderLineRows(line, idx))
               )}
             </View>
           )
