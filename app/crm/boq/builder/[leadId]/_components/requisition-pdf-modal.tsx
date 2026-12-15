@@ -20,6 +20,8 @@ import {
   RequisitionDocumentPdf,
   isSameCabinetLaminate,
   getMergedLaminateText,
+  resolveLaminateFinishKind,
+  type LaminateFinishKind,
   type RequisitionAggregatedMaterial,
   type RequisitionPdfData,
   type RequisitionProductGroup,
@@ -183,9 +185,68 @@ export type FormattedMaterialResult = {
   thickness?: string
   frontLaminate?: string
   backLaminate?: string
+  frontLaminateType?: string
+  backLaminateType?: string
   baseMaterial?: string
   isSameLaminate?: boolean
   mergedLaminateText?: string
+}
+
+const PREVIEW_BADGE_CLASSES: Record<LaminateFinishKind, { label: string; cls: string }> = {
+  HPL: {
+    label: 'HPL PASTING',
+    cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+  },
+  PRELAMINATED: {
+    label: 'PRE-LAMINATED',
+    cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  },
+  DUCO: {
+    label: 'DUCO',
+    cls: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30',
+  },
+  RAW: {
+    label: 'RAW BOARD',
+    cls: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30',
+  },
+}
+
+function PreviewLaminateBadge({
+  value,
+  explicitType,
+  isBothSides = false,
+  isSecondary = false,
+}: {
+  value?: string | null
+  explicitType?: string | null
+  isBothSides?: boolean
+  isSecondary?: boolean
+}) {
+  const kind = resolveLaminateFinishKind(value, explicitType)
+  const badge = PREVIEW_BADGE_CLASSES[kind]
+  const cleanValue = (value || '')
+    .replace(/\s*\((both sides?|same|same as front|f\/l|b\/l|front|back)\)/gi, '')
+    .trim()
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className={`flex items-center flex-wrap gap-1 ${isBothSides ? 'justify-center' : ''}`}>
+        <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-wide ${badge.cls}`}>
+          {badge.label}
+        </span>
+        {isBothSides && (
+          <span className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+            [Both Sides Same]
+          </span>
+        )}
+      </div>
+      {kind !== 'RAW' && cleanValue ? (
+        <span className={`${isSecondary ? 'font-normal' : 'font-bold'} text-foreground block text-xs`}>
+          {cleanValue}
+        </span>
+      ) : null}
+    </div>
+  )
 }
 
 export function formatMaterialItem(
@@ -199,7 +260,7 @@ export function formatMaterialItem(
   // 1. BOARDS (Wall Paneling)
   if (wpSub === 'CORE_BOARDS' || (item.workCategory === 'WALL_PANELING' && (attrs.baseMaterial || attrs.laminateTopSurface || attrs.coreThickness))) {
     const productType = 'Boards'
-    const rawBase = cleanString((attrs.baseMaterial as string) || (attrs.coreSubstrateType as string))
+    const rawBase = cleanString((attrs.baseMaterial as string) || (attrs.coreSubstrateType as string)).replace(/\s+HPL\s+Pasting$/i, '').trim()
     const isPvc = rawBase.toLowerCase().includes('pvc') || cleanString(item.materialName).toLowerCase().includes('pvc')
     const rawThk = cleanString((attrs.coreThickness as string) || (attrs.thickness as string)) || (isPvc ? '3mm' : '12mm')
     const thk = /^\d+$/.test(rawThk) ? `${rawThk}mm` : rawThk
@@ -208,6 +269,11 @@ export function formatMaterialItem(
 
     const rawFl = cleanString((attrs.laminateTopSurface as string) || (attrs.frontLaminateCode as string))
     const rawBl = cleanString((attrs.surfaceCodeFinish as string) || (attrs.backLaminateCode as string))
+    const rawFlType = resolveLaminateFinishKind(rawFl || 'Raw Board', attrs.boardLaminateType as string)
+    const rawBlType = resolveLaminateFinishKind(
+      rawBl || (rawFl ? '' : 'Raw Board'),
+      (attrs.boardBackLaminateType as string) || (rawBl ? undefined : (attrs.boardLaminateType as string)),
+    )
 
     const usage = cleanString((attrs.functionalUsage as string) || (attrs.usage as string) || item.productionPhase) || (isPvc ? 'Waterproof Backing' : '')
     const usagePrefix = usage ? `${usage}: ` : ''
@@ -228,10 +294,12 @@ export function formatMaterialItem(
       }
     }
 
-    const isSame = isSameCabinetLaminate(rawFl || 'Raw Board', rawBl)
+    const isSame = isSameCabinetLaminate(rawFl || 'Raw Board', rawBl, rawFlType, rawBlType)
     const mergedText = isSame ? getMergedLaminateText(rawFl || 'Raw Board', rawBl) : ''
     const frontLaminate = rawFl || 'Raw Board'
     const backLaminate = rawBl || (isSame ? rawFl : 'Raw Board')
+    const frontLaminateType = rawFlType
+    const backLaminateType = isSame ? rawFlType : resolveLaminateFinishKind(backLaminate, attrs.boardBackLaminateType as string)
 
     const laminateParts = isSame
       ? [`${frontLaminate} (Both Sides)`]
@@ -246,6 +314,8 @@ export function formatMaterialItem(
       thickness: thk,
       frontLaminate,
       backLaminate,
+      frontLaminateType,
+      backLaminateType,
       baseMaterial,
       isSameLaminate: isSame,
       mergedLaminateText: mergedText,
@@ -255,7 +325,7 @@ export function formatMaterialItem(
   // 1b. CABINET / CLOSET BOARDS
   if (item.workCategory === 'CABINETS_CLOSETS' || section?.category === 'CABINETS_CLOSETS') {
     const productType = 'Cabinet / Closet Boards'
-    const rawBase = cleanString((attrs.baseMaterial as string) || (attrs.coreSubstrateType as string))
+    const rawBase = cleanString((attrs.baseMaterial as string) || (attrs.coreSubstrateType as string)).replace(/\s+HPL\s+Pasting$/i, '').trim()
     const isPvc = rawBase.toLowerCase().includes('pvc')
     const rawThk = cleanString((attrs.coreThickness as string) || (attrs.thickness as string)) || (isPvc ? '3mm' : '18mm')
     const thk = /^\d+$/.test(rawThk) ? `${rawThk}mm` : rawThk
@@ -264,6 +334,9 @@ export function formatMaterialItem(
 
     const rawFl = cleanString((attrs.frontLaminateCode as string) || (attrs.laminateFinishDetails as string))
     const rawBl = cleanString(attrs.backLaminateCode as string)
+    const isHplFlag = attrs.isHplPasting === true || attrs.isHplPasting === 'true' || attrs.cabinetSubType === 'HPL_PASTING'
+    const rawFlType = resolveLaminateFinishKind(rawFl || 'Raw Board', (attrs.frontLaminateType as string) || (isHplFlag ? 'HPL' : undefined))
+    const rawBlType = resolveLaminateFinishKind(rawBl || 'Raw Board', (attrs.backLaminateType as string) || (isHplFlag ? 'HPL' : undefined))
 
     const usage = cleanString((attrs.usage as string) || (attrs.functionalUsage as string) || item.productionPhase) || (isPvc ? 'Waterproof Backing' : '')
     const usagePrefix = usage ? `${usage}: ` : ''
@@ -284,10 +357,12 @@ export function formatMaterialItem(
       }
     }
 
-    const isSame = isSameCabinetLaminate(rawFl || 'Raw Board', rawBl)
+    const isSame = isSameCabinetLaminate(rawFl || 'Raw Board', rawBl, rawFlType, rawBlType)
     const mergedText = isSame ? getMergedLaminateText(rawFl || 'Raw Board', rawBl) : ''
     const frontLaminate = rawFl || 'Raw Board'
     const backLaminate = rawBl || (isSame ? rawFl : 'Raw Board')
+    const frontLaminateType = rawFlType
+    const backLaminateType = isSame ? rawFlType : rawBlType
 
     const basePart = baseMaterial
     const laminateParts = isSame
@@ -303,6 +378,8 @@ export function formatMaterialItem(
       thickness: thk,
       frontLaminate,
       backLaminate,
+      frontLaminateType,
+      backLaminateType,
       baseMaterial,
       isSameLaminate: isSame,
       mergedLaminateText: mergedText,
@@ -480,8 +557,10 @@ export function RequisitionPdfExportModal({
             const thkKey = (formatted.thickness || '').toLowerCase()
             const flKey = (formatted.frontLaminate || '').toLowerCase()
             const blKey = (formatted.backLaminate || '').toLowerCase()
+            const flTypeKey = (formatted.frontLaminateType || '').toLowerCase()
+            const blTypeKey = (formatted.backLaminateType || '').toLowerCase()
             const baseKey = (formatted.baseMaterial || '').toLowerCase()
-            naturalKey = `${it.workCategory.toLowerCase()}::board::${thkKey}::${flKey}::${blKey}::${baseKey}::${unit.toLowerCase()}`
+            naturalKey = `${it.workCategory.toLowerCase()}::board::${thkKey}::${flTypeKey}:${flKey}::${blTypeKey}:${blKey}::${baseKey}::${unit.toLowerCase()}`
           }
 
           const canonicalKey = manualMerges[naturalKey] || naturalKey
@@ -507,6 +586,8 @@ export function RequisitionPdfExportModal({
               thickness: formatted.thickness,
               frontLaminate: formatted.frontLaminate,
               backLaminate: formatted.backLaminate,
+              frontLaminateType: formatted.frontLaminateType,
+              backLaminateType: formatted.backLaminateType,
               baseMaterial: formatted.baseMaterial,
               isSameLaminate: formatted.isSameLaminate,
               mergedLaminateText: formatted.mergedLaminateText,
@@ -883,7 +964,7 @@ export function RequisitionPdfExportModal({
                             const displayQty = `${Math.round(mat.finalQuantity * 10) / 10} ${mat.unit || 'Pcs'}`
                             const isSame = Boolean(
                               mat.isSameLaminate ||
-                                (mat.frontLaminate && mat.backLaminate && isSameCabinetLaminate(mat.frontLaminate, mat.backLaminate)),
+                                (mat.frontLaminate && mat.backLaminate && isSameCabinetLaminate(mat.frontLaminate, mat.backLaminate, mat.frontLaminateType, mat.backLaminateType)),
                             )
                             const mergedLaminate =
                               mat.mergedLaminateText ||
@@ -909,24 +990,26 @@ export function RequisitionPdfExportModal({
                                 ) : null}
                                 {isSame ? (
                                   <td colSpan={2} className="py-2.5 px-3 bg-amber-500/10 text-center">
-                                    <span className="font-bold text-foreground block text-xs">
-                                      {mergedLaminate || mat.frontLaminate || 'Raw Board'}
-                                    </span>
-                                    <span className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
-                                      [Both Sides Same]
-                                    </span>
+                                    <PreviewLaminateBadge
+                                      value={mergedLaminate || mat.frontLaminate}
+                                      explicitType={mat.frontLaminateType || mat.backLaminateType}
+                                      isBothSides={true}
+                                    />
                                   </td>
                                 ) : (
                                   <>
                                     <td className="py-2.5 px-3">
-                                      <span className="font-bold text-foreground block text-xs">
-                                        {mat.frontLaminate || 'Raw Board'}
-                                      </span>
+                                      <PreviewLaminateBadge
+                                        value={mat.frontLaminate}
+                                        explicitType={mat.frontLaminateType}
+                                      />
                                     </td>
                                     <td className="py-2.5 px-3">
-                                      <span className="text-foreground block text-xs">
-                                        {mat.backLaminate || 'Raw Board'}
-                                      </span>
+                                      <PreviewLaminateBadge
+                                        value={mat.backLaminate}
+                                        explicitType={mat.backLaminateType}
+                                        isSecondary={true}
+                                      />
                                     </td>
                                   </>
                                 )}

@@ -387,19 +387,120 @@ export type RequisitionAggregatedMaterial = {
   usedInProducts: string[]
   productType?: string
   materialDescription?: string
-  // Cabinet fields
+  // Cabinet & Wall Paneling board fields
   thickness?: string
   frontLaminate?: string
   backLaminate?: string
+  frontLaminateType?: string
+  backLaminateType?: string
   baseMaterial?: string
   isSameLaminate?: boolean
   mergedLaminateText?: string
   isCabinet?: boolean
 }
 
-export function isSameCabinetLaminate(front?: string | null, back?: string | null): boolean {
+export type LaminateFinishKind = 'HPL' | 'PRELAMINATED' | 'DUCO' | 'RAW'
+
+export function resolveLaminateFinishKind(value?: string | null, explicitType?: string | null): LaminateFinishKind {
+  const v = (value || '').trim()
+  const lower = v.toLowerCase()
+  if (!v || lower === 'raw' || lower === 'raw board' || lower === 'none') return 'RAW'
+
+  const t = (explicitType || '').trim().toUpperCase()
+  if (t === 'HPL') return 'HPL'
+  if (t === 'DUCO' || t === 'DOCU') return 'DUCO'
+  if (t === 'PRELAMINATED') return 'PRELAMINATED'
+
+  if (/\bhpl\b/i.test(v)) return 'HPL'
+  if (/\bduco\b|\bdocu\b|glossy|soft\s*matt/i.test(v)) return 'DUCO'
+  return 'PRELAMINATED'
+}
+
+const FINISH_BADGE_CONFIG: Record<
+  LaminateFinishKind,
+  { label: string; bg: string; color: string; border: string }
+> = {
+  HPL: { label: 'HPL PASTING', bg: '#e0f2fe', color: '#0369a1', border: '#7dd3fc' },
+  PRELAMINATED: { label: 'PRE-LAMINATED', bg: '#fef3c7', color: '#b45309', border: '#fcd34d' },
+  DUCO: { label: 'DUCO', bg: '#f3e8ff', color: '#7e22ce', border: '#d8b4fe' },
+  RAW: { label: 'RAW BOARD', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
+}
+
+const LaminateFinishCellContent = ({
+  value,
+  explicitType,
+  isBothSides = false,
+  isSecondary = false,
+}: {
+  value?: string | null
+  explicitType?: string | null
+  isBothSides?: boolean
+  isSecondary?: boolean
+}) => {
+  const kind = resolveLaminateFinishKind(value, explicitType)
+  const badge = FINISH_BADGE_CONFIG[kind]
+  const cleanValue = (value || '')
+    .replace(/\s*\((both sides?|same|same as front|f\/l|b\/l|front|back)\)/gi, '')
+    .trim()
+
+  return (
+    <View style={{ flexDirection: 'column', gap: 2 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 3 }}>
+        <View
+          style={{
+            backgroundColor: badge.bg,
+            borderWidth: 0.5,
+            borderColor: badge.border,
+            borderRadius: 2,
+            paddingHorizontal: 3.5,
+            paddingVertical: 1,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 5.8,
+              fontWeight: 'bold',
+              color: badge.color,
+              letterSpacing: 0.3,
+            }}
+          >
+            {badge.label}
+          </Text>
+        </View>
+        {isBothSides ? (
+          <Text style={{ fontSize: 6, color: GOLD, fontWeight: 'bold' }}>
+            [Both Sides Same]
+          </Text>
+        ) : null}
+      </View>
+      {kind !== 'RAW' && cleanValue ? (
+        <Text
+          style={{
+            fontWeight: isSecondary ? 'normal' : 'bold',
+            color: isSecondary ? '#2d3748' : '#1a202c',
+            fontSize: 8,
+          }}
+        >
+          {cleanValue}
+        </Text>
+      ) : null}
+    </View>
+  )
+}
+
+export function isSameCabinetLaminate(
+  front?: string | null,
+  back?: string | null,
+  frontType?: string | null,
+  backType?: string | null,
+): boolean {
   const f = (front || '').trim().toLowerCase()
   const b = (back || '').trim().toLowerCase()
+  if (frontType && backType && frontType.toUpperCase() !== backType.toUpperCase()) {
+    const fKind = resolveLaminateFinishKind(front, frontType)
+    const bKind = resolveLaminateFinishKind(back, backType)
+    if (fKind !== bKind) return false
+  }
   if (!f && !b) return true
   if (f && !b) {
     if (f.includes('both side') || f.includes('both sides')) return true
@@ -584,9 +685,10 @@ export function RequisitionDocumentPdf({ data }: { data: RequisitionPdfData }) {
                     const isPvc = (mat.baseMaterial || mat.name || '').toLowerCase().includes('pvc')
                     const isSame = !isPvc && Boolean(
                       mat.isSameLaminate ||
-                      (mat.frontLaminate && mat.backLaminate && isSameCabinetLaminate(mat.frontLaminate, mat.backLaminate))
+                      (mat.frontLaminate && mat.backLaminate && isSameCabinetLaminate(mat.frontLaminate, mat.backLaminate, mat.frontLaminateType, mat.backLaminateType))
                     )
                     const mergedLaminate = mat.mergedLaminateText || (isSame ? getMergedLaminateText(mat.frontLaminate || '', mat.backLaminate || '') : '')
+                    const cleanBaseMaterial = (mat.baseMaterial || '').replace(/\s+HPL\s+Pasting$/i, '').trim()
                     const displayQty = `${Number(mat.finalQuantity).toFixed(1).replace(/\.0$/, '')} ${mat.unit || 'Pcs'}`
 
                     return (
@@ -685,16 +787,13 @@ export function RequisitionDocumentPdf({ data }: { data: RequisitionPdfData }) {
                               },
                             ]}
                           >
-                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <Text style={{ fontWeight: 'bold', color: '#1a202c', fontSize: 8 }}>
-                                {mergedLaminate || mat.frontLaminate || 'Raw Board'}
-                              </Text>
-                              <Text style={{ fontSize: 6.5, color: GOLD, fontWeight: 'bold' }}>
-                                [Both Sides Same]
-                              </Text>
-                            </View>
+                            <LaminateFinishCellContent
+                              value={mergedLaminate || mat.frontLaminate}
+                              explicitType={mat.frontLaminateType || mat.backLaminateType}
+                              isBothSides={true}
+                            />
                             {mat.usedInProducts && mat.usedInProducts.length > 0 ? (
-                              <Text style={{ fontSize: 6, color: '#718096', marginTop: 1 }}>
+                              <Text style={{ fontSize: 6, color: '#718096', marginTop: 2 }}>
                                 Used in: {mat.usedInProducts.slice(0, 3).join(', ')}
                                 {mat.usedInProducts.length > 3 ? ` +${mat.usedInProducts.length - 3} more` : ''}
                               </Text>
@@ -715,11 +814,12 @@ export function RequisitionDocumentPdf({ data }: { data: RequisitionPdfData }) {
                                 },
                               ]}
                             >
-                              <Text style={{ fontWeight: 'bold', color: '#1a202c', fontSize: 8 }}>
-                                {mat.frontLaminate || 'Raw Board'}
-                              </Text>
+                              <LaminateFinishCellContent
+                                value={mat.frontLaminate}
+                                explicitType={mat.frontLaminateType}
+                              />
                               {mat.usedInProducts && mat.usedInProducts.length > 0 ? (
-                                <Text style={{ fontSize: 6, color: '#718096', marginTop: 1 }}>
+                                <Text style={{ fontSize: 6, color: '#718096', marginTop: 2 }}>
                                   Used in: {mat.usedInProducts.slice(0, 2).join(', ')}
                                   {mat.usedInProducts.length > 2 ? ` +${mat.usedInProducts.length - 2} more` : ''}
                                 </Text>
@@ -739,9 +839,11 @@ export function RequisitionDocumentPdf({ data }: { data: RequisitionPdfData }) {
                                 },
                               ]}
                             >
-                              <Text style={{ color: '#2d3748', fontSize: 8 }}>
-                                {mat.backLaminate || 'Raw Board'}
-                              </Text>
+                              <LaminateFinishCellContent
+                                value={mat.backLaminate}
+                                explicitType={mat.backLaminateType}
+                                isSecondary={true}
+                              />
                             </View>
                           </>
                         )}
@@ -761,7 +863,7 @@ export function RequisitionDocumentPdf({ data }: { data: RequisitionPdfData }) {
                           ]}
                         >
                           <Text style={{ fontWeight: 'bold', color: '#2d3748', fontSize: 8 }}>
-                            {mat.baseMaterial || ''}
+                            {cleanBaseMaterial}
                           </Text>
                         </View>
 
