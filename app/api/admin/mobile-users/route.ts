@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
+import { compareVersionsDesc } from '@/lib/app-version'
 
 export const runtime = 'nodejs'
 
@@ -89,6 +90,7 @@ export async function GET() {
     let activeTodayCount = 0
     let pushEnabledCount = 0
     let inactiveTodayCount = 0
+    const versionCounts: Record<string, number> = {}
 
     // Department-level statistics map
     const departmentStats: Record<
@@ -125,9 +127,13 @@ export async function GET() {
       const effectiveMobileActive = u.lastMobileActiveAt || fallbackMobileActivity
       const effectiveMobileLogin = u.lastMobileLoginAt || fallbackMobileActivity
 
-      const hasMobileRecord = Boolean(effectiveMobileLogin || effectiveMobileActive || hasPushToken)
+      const hasMobileRecord = Boolean(effectiveMobileLogin || effectiveMobileActive || hasPushToken || u.mobileAppVersion)
       if (hasPushToken) pushEnabledCount += 1
-      if (hasMobileRecord) totalMobileUsers += 1
+      if (hasMobileRecord) {
+        totalMobileUsers += 1
+        const verKey = u.mobileAppVersion?.trim() || 'Unknown'
+        versionCounts[verKey] = (versionCounts[verKey] || 0) + 1
+      }
 
       let mobileStatus: 'ONLINE' | 'ACTIVE_TODAY' | 'OFFLINE' | 'NEVER' = 'NEVER'
       if (effectiveMobileActive) {
@@ -280,6 +286,31 @@ export async function GET() {
       }
     })
 
+    const knownVersions = Object.keys(versionCounts)
+      .filter((v) => v !== 'Unknown')
+      .sort(compareVersionsDesc)
+
+    const envLatest = process.env.MOBILE_LATEST_APP_VERSION?.trim() || null
+    const latestVersion = envLatest || knownVersions[0] || null
+
+    const versionBreakdown = Object.entries(versionCounts)
+      .sort(([a], [b]) => {
+        if (a === 'Unknown') return 1
+        if (b === 'Unknown') return -1
+        return compareVersionsDesc(a, b)
+      })
+      .map(([version, count]) => ({
+        version,
+        count,
+        isLatest: latestVersion !== null && version === latestVersion,
+      }))
+
+    const outdatedCount = latestVersion
+      ? versionBreakdown
+          .filter((v) => v.version !== 'Unknown' && v.version !== latestVersion)
+          .reduce((sum, v) => sum + v.count, 0)
+      : 0
+
     return NextResponse.json({
       success: true,
       stats: {
@@ -294,6 +325,11 @@ export async function GET() {
         pushEnabledCount,
         inactiveTodayCount,
         neverLoggedInCount: inactiveTodayCount, // backwards compatibility
+      },
+      versionStats: {
+        latestVersion,
+        outdatedCount,
+        breakdown: versionBreakdown,
       },
       departmentStats: Object.values(departmentStats).sort((a, b) => b.onlineNow - a.onlineNow || b.totalUsers - a.totalUsers),
       users: formattedUsers,

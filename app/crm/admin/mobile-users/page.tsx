@@ -18,6 +18,7 @@ import {
   Layers,
   ChevronDown,
   ChevronUp,
+  Tag,
 } from 'lucide-react'
 
 import { CrmPageHeader } from '@/components/crm/shared/page-header'
@@ -53,6 +54,12 @@ type MobileUser = {
   deviceTokens: DeviceToken[]
 }
 
+type VersionBreakdownItem = {
+  version: string
+  count: number
+  isLatest: boolean
+}
+
 type ApiResponse = {
   success: boolean
   stats: {
@@ -62,6 +69,11 @@ type ApiResponse = {
     activeTodayCount: number
     pushEnabledCount: number
     neverLoggedInCount: number
+  }
+  versionStats?: {
+    latestVersion: string | null
+    outdatedCount: number
+    breakdown: VersionBreakdownItem[]
   }
   users: MobileUser[]
   refreshedAt: string
@@ -100,6 +112,7 @@ export default function MobileUsersPage() {
   const [selectedDept, setSelectedDept] = useState('ALL')
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ONLINE' | 'ACTIVE_TODAY' | 'OFFLINE' | 'NEVER'>('ALL')
   const [platformFilter, setPlatformFilter] = useState<'ALL' | 'android' | 'ios'>('ALL')
+  const [versionFilter, setVersionFilter] = useState<string>('ALL')
   const [groupByDept, setGroupByDept] = useState(true)
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -124,6 +137,7 @@ export default function MobileUsersPage() {
           pushEnabledCount: json.stats.pushEnabledCount,
           neverLoggedInCount: json.stats.neverLoggedInCount ?? json.stats.inactiveTodayCount ?? 0,
         },
+        versionStats: json.versionStats,
         users: json.users,
         refreshedAt: json.refreshedAt,
       })
@@ -171,6 +185,17 @@ export default function MobileUsersPage() {
         if (platformFilter === 'android' && !p.includes('android')) return false
         if (platformFilter === 'ios' && !p.includes('ios')) return false
       }
+      if (versionFilter !== 'ALL') {
+        const latestVersion = data?.versionStats?.latestVersion ?? null
+        if (versionFilter === 'OUTDATED') {
+          if (!u.hasMobileRecord) return false
+          if (latestVersion && u.appVersion === latestVersion) return false
+        } else if (versionFilter === 'Unknown') {
+          if (!u.hasMobileRecord || Boolean(u.appVersion?.trim())) return false
+        } else if ((u.appVersion?.trim() || '') !== versionFilter) {
+          return false
+        }
+      }
       if (search.trim()) {
         const q = search.trim().toLowerCase()
         return u.fullName.toLowerCase().includes(q) ||
@@ -178,11 +203,12 @@ export default function MobileUsersPage() {
           u.phone.toLowerCase().includes(q) ||
           u.roles.some(r => r.toLowerCase().includes(q)) ||
           u.departments.some(d => d.toLowerCase().includes(q)) ||
-          (u.deviceModel || '').toLowerCase().includes(q)
+          (u.deviceModel || '').toLowerCase().includes(q) ||
+          (u.appVersion || '').toLowerCase().includes(q)
       }
       return true
     })
-  }, [data?.users, selectedDept, statusFilter, platformFilter, search])
+  }, [data?.users, data?.versionStats?.latestVersion, selectedDept, statusFilter, platformFilter, versionFilter, search])
 
   const grouped = useMemo(() => {
     const g: Record<string, MobileUser[]> = {}
@@ -242,12 +268,28 @@ export default function MobileUsersPage() {
             <Badge variant="ghost" className="text-muted-foreground/60 text-[11px]">Not Installed</Badge>
           )}
         </td>
-        {/* Platform */}
+        {/* Platform & Version */}
         <td className="py-3 px-3">
-          {u.platform ? (
+          {u.platform || u.appVersion || u.hasMobileRecord ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="secondary" className="text-[10px] uppercase font-mono px-1.5 py-0">{u.platform}</Badge>
-              {u.appVersion && <span className="text-[11px] text-muted-foreground">v{u.appVersion}</span>}
+              {u.platform && (
+                <Badge variant="secondary" className="text-[10px] uppercase font-mono px-1.5 py-0">{u.platform}</Badge>
+              )}
+              {u.appVersion ? (
+                data?.versionStats?.latestVersion && u.appVersion === data.versionStats.latestVersion ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[10px] font-mono px-1.5 py-0">
+                    v{u.appVersion}
+                  </Badge>
+                ) : (
+                  <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] font-mono px-1.5 py-0" title="Older app version">
+                    v{u.appVersion}
+                  </Badge>
+                )
+              ) : u.hasMobileRecord ? (
+                <Badge variant="outline" className="text-muted-foreground/70 text-[10px] px-1.5 py-0">
+                  No version
+                </Badge>
+              ) : null}
               {u.deviceModel && <span className="text-[10px] text-muted-foreground/70 max-w-[120px] truncate" title={u.deviceModel}>({u.deviceModel})</span>}
             </div>
           ) : <span className="text-muted-foreground/50 text-xs">—</span>}
@@ -446,6 +488,69 @@ export default function MobileUsersPage() {
           ))}
         </div>
 
+        {/* Version Breakdown */}
+        {data?.versionStats && data.versionStats.breakdown.length > 0 && (
+          <Card className="border-border/60 shadow-sm">
+            <CardContent className="p-3 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5 mr-1">
+                  <Tag className="h-3.5 w-3.5 text-sky-500" /> App Versions:
+                </span>
+                <Button
+                  size="sm"
+                  variant={versionFilter === 'ALL' ? 'default' : 'outline'}
+                  className="h-7 text-xs px-2.5 rounded-lg"
+                  onClick={() => setVersionFilter('ALL')}
+                >
+                  All ({data.stats.totalMobileUsers})
+                </Button>
+                {data.versionStats.breakdown.map((v) => {
+                  const active = versionFilter === v.version
+                  const label = v.version === 'Unknown' ? 'Unknown' : `v${v.version}`
+                  return (
+                    <Button
+                      key={v.version}
+                      size="sm"
+                      variant={active ? 'default' : 'outline'}
+                      className={`h-7 text-xs px-2.5 rounded-lg gap-1.5 font-mono ${
+                        !active && v.isLatest
+                          ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400 bg-emerald-500/5 hover:bg-emerald-500/10'
+                          : !active && v.version !== 'Unknown'
+                          ? 'border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/5 hover:bg-amber-500/10'
+                          : ''
+                      }`}
+                      onClick={() => setVersionFilter(active ? 'ALL' : v.version)}
+                    >
+                      <span>{label}</span>
+                      {v.isLatest && (
+                        <span className="text-[10px] font-sans uppercase tracking-wide opacity-80">Latest</span>
+                      )}
+                      <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-sans">
+                        {v.count}
+                      </Badge>
+                    </Button>
+                  )
+                })}
+                {data.versionStats.outdatedCount > 0 && (
+                  <Button
+                    size="sm"
+                    variant={versionFilter === 'OUTDATED' ? 'default' : 'ghost'}
+                    className="h-7 text-xs px-2.5 rounded-lg text-amber-600 dark:text-amber-400"
+                    onClick={() => setVersionFilter(versionFilter === 'OUTDATED' ? 'ALL' : 'OUTDATED')}
+                  >
+                    Outdated ({data.versionStats.outdatedCount})
+                  </Button>
+                )}
+              </div>
+              {data.versionStats.latestVersion && (
+                <div className="text-[11px] text-muted-foreground">
+                  Latest detected: <span className="font-mono font-semibold text-foreground">v{data.versionStats.latestVersion}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
         {/* Filter Bar */}
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-card p-3 rounded-xl border border-border/60">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -456,15 +561,26 @@ export default function MobileUsersPage() {
               </Button>
             ))}
           </div>
-          <div className="flex items-center gap-2 w-full md:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             <select value={platformFilter} onChange={e => setPlatformFilter(e.target.value as 'ALL' | 'android' | 'ios')} className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary">
               <option value="ALL">All Platforms</option>
               <option value="android">Android Only</option>
               <option value="ios">iOS Only</option>
             </select>
+            <select value={versionFilter} onChange={e => setVersionFilter(e.target.value)} className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary">
+              <option value="ALL">All Versions</option>
+              {data?.versionStats?.latestVersion && (
+                <option value="OUTDATED">Outdated / Not Latest</option>
+              )}
+              {data?.versionStats?.breakdown.map(v => (
+                <option key={v.version} value={v.version}>
+                  {v.version === 'Unknown' ? 'Unknown Version' : `v${v.version}${v.isLatest ? ' (Latest)' : ''}`} ({v.count})
+                </option>
+              ))}
+            </select>
             <div className="relative flex-1 md:w-64">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-              <Input type="text" placeholder="Search name, phone, role..." value={search} onChange={e => setSearch(e.target.value)} className="h-8 pl-8 text-xs rounded-lg" />
+              <Input type="text" placeholder="Search name, phone, version..." value={search} onChange={e => setSearch(e.target.value)} className="h-8 pl-8 text-xs rounded-lg" />
             </div>
           </div>
         </div>
