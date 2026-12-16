@@ -132,7 +132,41 @@ export async function GET(request: NextRequest) {
     statusCounts.ALL += item._count.id
   }
 
-  const responseRequests = requests.map((row) => ({ ...row, amountInWords: takaAmountInWords(row.amount) }))
+  const requestIds = requests.map((r) => r.id)
+  const auditLogs = requestIds.length
+    ? await prisma.conveyanceAuditLog.findMany({
+        where: { requestId: { in: requestIds }, action: 'STATUS_CHANGED' },
+        select: { requestId: true, createdAt: true, afterData: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    : []
+
+  const statusDatesMap = new Map<string, { approvedAt: Date | null; paidAt: Date | null }>()
+  for (const log of auditLogs) {
+    const afterStatus =
+      log.afterData && typeof log.afterData === 'object' && 'status' in log.afterData
+        ? (log.afterData as { status?: unknown }).status
+        : null
+    if (afterStatus !== 'APPROVED' && afterStatus !== 'PAID') continue
+    const entry = statusDatesMap.get(log.requestId) ?? { approvedAt: null, paidAt: null }
+    if (afterStatus === 'APPROVED') entry.approvedAt = log.createdAt
+    if (afterStatus === 'PAID') entry.paidAt = log.createdAt
+    statusDatesMap.set(log.requestId, entry)
+  }
+
+  const responseRequests = requests.map((row) => {
+    const dates = statusDatesMap.get(row.id)
+    const approvedAt =
+      dates?.approvedAt ?? (row.status === 'APPROVED' ? row.reviewedAt : null)
+    const paidAt =
+      dates?.paidAt ?? (row.status === 'PAID' ? row.reviewedAt : null)
+    return {
+      ...row,
+      approvedAt,
+      paidAt,
+      amountInWords: takaAmountInWords(row.amount),
+    }
+  })
   return NextResponse.json({
     success: true,
     requests: responseRequests,

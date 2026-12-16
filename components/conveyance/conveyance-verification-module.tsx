@@ -81,6 +81,8 @@ type ConveyanceRow = {
   clientName: string
   clientLocation: string
   createdAt: string
+  approvedAt?: string | null
+  paidAt?: string | null
   status: string
   voucherNo: string | null
   approvedAmount: number | null
@@ -246,6 +248,10 @@ export function ConveyanceVerificationModule({
   const [viewMode, setViewMode] = useState<'cheque' | 'list'>(initialViewMode)
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({})
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, { approvedAmount: string; note: string }>>({})
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkPayOpen, setBulkPayOpen] = useState(false)
+  const [bulkPayNote, setBulkPayNote] = useState('')
+  const [bulkPaying, setBulkPaying] = useState(false)
 
   const getInlineDraft = (req: ConveyanceRow) =>
     inlineDrafts[req.id] ?? {
@@ -455,6 +461,40 @@ export function ConveyanceVerificationModule({
     await submitVerificationAction(request, action, note, approvedAmount)
   }
 
+  const handleBulkMarkPaid = async () => {
+    if (selectedEligibleRequests.length === 0) return
+    setBulkPaying(true)
+    try {
+      const response = await fetch('/api/conveyance/bulk-pay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids: selectedEligibleRequests.map((r) => r.id),
+          accountsNote: bulkPayNote.trim() || undefined,
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'Could not mark selected requests as paid')
+      }
+      toast.success(
+        `Marked ${data.updatedCount} conveyance ${data.updatedCount === 1 ? 'request' : 'requests'} as paid.`,
+      )
+      setSelectedIds([])
+      setBulkPayNote('')
+      setBulkPayOpen(false)
+      await load()
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Could not mark selected requests as paid',
+      )
+    } finally {
+      setBulkPaying(false)
+    }
+  }
+
   const exportPdf = async () => {
     setExporting(true)
     try {
@@ -508,22 +548,60 @@ export function ConveyanceVerificationModule({
     return requests.filter((r) => r.status === 'PENDING').length
   }, [requests])
 
+  const eligiblePayRequests = useMemo(() => {
+    if (!permissions?.canMarkPaid) return []
+    return filteredRequests.filter((r) => r.status === 'APPROVED')
+  }, [filteredRequests, permissions?.canMarkPaid])
+
+  const selectedEligibleRequests = useMemo(() => {
+    const selectedSet = new Set(selectedIds)
+    return eligiblePayRequests.filter((r) => selectedSet.has(r.id))
+  }, [eligiblePayRequests, selectedIds])
+
+  const selectedTotalAmount = useMemo(() => {
+    return selectedEligibleRequests.reduce(
+      (sum, r) => sum + (r.approvedAmount ?? r.amount),
+      0,
+    )
+  }, [selectedEligibleRequests])
+
+  const allEligibleSelected =
+    eligiblePayRequests.length > 0 &&
+    selectedEligibleRequests.length === eligiblePayRequests.length
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    )
+  }
+
+  const toggleSelectAllEligible = () => {
+    if (allEligibleSelected) {
+      const eligibleSet = new Set(eligiblePayRequests.map((r) => r.id))
+      setSelectedIds((prev) => prev.filter((id) => !eligibleSet.has(id)))
+    } else {
+      const next = new Set(selectedIds)
+      for (const req of eligiblePayRequests) next.add(req.id)
+      setSelectedIds([...next])
+    }
+  }
+
   return (
-    <div className={fullWidth ? 'w-full max-w-none space-y-6 px-4 py-5 sm:px-6 lg:px-8' : 'mx-auto max-w-7xl space-y-6 p-4 md:p-8'}>
+    <div className={fullWidth ? 'w-full max-w-none space-y-5 px-3 py-4 sm:space-y-6 sm:px-5 sm:py-5 lg:px-6' : 'mx-auto max-w-7xl space-y-6 p-4 md:p-8'}>
       {/* Page Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b pb-4 sm:pb-5">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl lg:text-3xl">
               Conveyance Verification
             </h1>
             {departmentBadgeText ? (
-              <Badge variant="outline" className="text-xs font-semibold">
+              <Badge variant="outline" className="text-xs font-semibold shrink-0">
                 {departmentBadgeText}
               </Badge>
             ) : null}
           </div>
-          <p className="text-sm text-muted-foreground">{roleSubtitle}</p>
+          <p className="text-xs sm:text-sm text-muted-foreground">{roleSubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -700,7 +778,7 @@ export function ConveyanceVerificationModule({
             </div>
 
             {/* Live Search input */}
-            <div className="relative min-w-[220px] max-w-xs flex-1">
+            <div className="relative w-full sm:w-auto sm:min-w-[220px] sm:max-w-xs sm:flex-1">
               <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 type="text"
@@ -768,14 +846,14 @@ export function ConveyanceVerificationModule({
 
       {/* Main Tabs: Requests Queue vs Transactions vs Employee Totals */}
       <Tabs defaultValue="requests" className="space-y-4">
-        <TabsList className="bg-muted p-1">
-          <TabsTrigger value="requests" className="text-xs font-medium">
+        <TabsList className="flex h-auto w-full flex-nowrap justify-start overflow-x-auto bg-muted p-1 sm:inline-flex sm:w-auto">
+          <TabsTrigger value="requests" className="shrink-0 whitespace-nowrap text-xs font-medium">
             Verification Queue & Requests ({filteredRequests.length})
           </TabsTrigger>
-          <TabsTrigger value="transactions" className="text-xs font-medium">
+          <TabsTrigger value="transactions" className="shrink-0 whitespace-nowrap text-xs font-medium">
             Bills by Travel Date
           </TabsTrigger>
-          <TabsTrigger value="users" className="text-xs font-medium">
+          <TabsTrigger value="users" className="shrink-0 whitespace-nowrap text-xs font-medium">
             Employee Summaries
           </TabsTrigger>
         </TabsList>
@@ -998,12 +1076,12 @@ export function ConveyanceVerificationModule({
                             <span className="font-serif font-bold text-slate-600 dark:text-zinc-400 min-w-[125px] uppercase">
                               Project & Client:
                             </span>
-                            <div className="flex items-center gap-1.5 flex-1 border-b border-dotted border-slate-400 dark:border-zinc-600 pb-0.5">
-                              <strong className="text-slate-900 dark:text-zinc-100 font-medium">
+                            <div className="flex flex-wrap items-center gap-1.5 flex-1 border-b border-dotted border-slate-400 dark:border-zinc-600 pb-0.5 min-w-0">
+                              <strong className="text-slate-900 dark:text-zinc-100 font-medium break-words">
                                 {req.clientName}
                               </strong>
                               <span className="text-slate-400">·</span>
-                              <span className="text-slate-600 dark:text-zinc-400 flex items-center gap-1">
+                              <span className="text-slate-600 dark:text-zinc-400 flex items-center gap-1 break-words">
                                 <User className="h-3 w-3 text-slate-400 shrink-0" />
                                 {req.clientLocation}
                               </span>
@@ -1139,7 +1217,7 @@ export function ConveyanceVerificationModule({
                         </div>
 
                         {/* Action Buttons */}
-                        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
                           {req.status === 'PENDING' && (
                             <>
                               <Button
@@ -1212,24 +1290,416 @@ export function ConveyanceVerificationModule({
             </div>
           ) : (
             /* ======================================================== */
-            /* EXCEL-STYLE SPREADSHEET LIST VIEW */
+            /* EXCEL-STYLE SPREADSHEET LIST VIEW (Responsive)           */
             /* ======================================================== */
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
                 <span className="font-mono">
-                  Excel Sheet View · Edit <strong>Approved (৳)</strong> &amp; <strong>Reviewer Note</strong> directly in cells, then click Approve / Reject / Mark Paid
+                  <span className="hidden md:inline">Excel Sheet View · </span>
+                  Edit <strong>Approved (৳)</strong> &amp; <strong>Reviewer Note</strong> directly, then click Approve / Reject / Mark Paid
                 </span>
-                <span className="font-mono">
+                <span className="hidden md:inline font-mono">
                   Keys: <kbd className="rounded border bg-muted px-1">Tab</kbd> next cell · <kbd className="rounded border bg-muted px-1">↑</kbd> <kbd className="rounded border bg-muted px-1">↓</kbd> <kbd className="rounded border bg-muted px-1">Enter</kbd> next row
                 </span>
               </div>
-              <div className="overflow-x-auto rounded-md border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 shadow-sm">
-                <table className="w-full min-w-[1380px] border-collapse text-xs">
+
+              {permissions?.canMarkPaid && selectedEligibleRequests.length > 0 && (
+                <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/5 dark:bg-primary/10 px-3 py-2 shadow-sm backdrop-blur">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Badge variant="default" className="font-mono">
+                      {selectedEligibleRequests.length} selected
+                    </Badge>
+                    <span className="font-medium text-foreground">
+                      Approved total:{' '}
+                      <strong className="font-mono text-primary">
+                        {money(selectedTotalAmount)}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setSelectedIds([])}
+                      disabled={bulkPaying}
+                    >
+                      Clear
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 gap-1.5 px-3 text-xs"
+                      onClick={() => {
+                        setBulkPayNote('')
+                        setBulkPayOpen(true)
+                      }}
+                      disabled={bulkPaying}
+                    >
+                      <Wallet className="h-3.5 w-3.5" />
+                      <span>Mark Selected as Paid ({selectedEligibleRequests.length})</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile / Small Device Card List */}
+              <div className="space-y-3 md:hidden">
+                {filteredRequests.map((req, rowIndex) => {
+                  const isWorking = workingId === req.id
+                  const isOwnRequest =
+                    req.requesterId === permissions?.currentUserId &&
+                    !permissions?.isAccounts
+                  const isExpanded = !!expandedRows[req.id]
+                  const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
+                  const canEditAmountCell = req.status === 'PENDING' && canAdjustApprovedAmount && !isOwnRequest
+                  const canEditNoteCell =
+                    (req.status === 'PENDING' && !isOwnRequest) ||
+                    (req.status === 'APPROVED' && Boolean(permissions?.canMarkPaid))
+                  const draft = getInlineDraft(req)
+                  const parsedDraftAmount = parseFloat(draft.approvedAmount)
+                  const isDeducted =
+                    canEditAmountCell &&
+                    !isNaN(parsedDraftAmount) &&
+                    parsedDraftAmount >= 0 &&
+                    parsedDraftAmount < req.amount
+                  const deptName =
+                    req.requester.userDepartments[0]?.department?.name?.replace(
+                      /_/g,
+                      ' ',
+                    ) ?? 'Team Member'
+
+                  return (
+                    <div
+                      key={req.id}
+                      className="rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 p-3 shadow-xs space-y-2.5 text-xs"
+                    >
+                      {/* Top row: index + voucher + status */}
+                      <div className="flex items-start justify-between gap-2 border-b pb-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {permissions?.canMarkPaid && req.status === 'APPROVED' && (
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.includes(req.id)}
+                                onChange={() => toggleSelectRow(req.id)}
+                                aria-label={`Select request ${req.voucherNo ?? req.id}`}
+                                className="h-4 w-4 rounded border-slate-300 accent-primary cursor-pointer"
+                              />
+                            )}
+                            <span className="font-mono text-[10px] font-semibold text-muted-foreground">
+                              #{rowIndex + 1}
+                            </span>
+                            <span className="font-mono font-bold text-foreground text-[11px] truncate">
+                              {req.voucherNo ? `№ ${req.voucherNo}` : `№ CHQ-${req.id.slice(-6).toUpperCase()}`}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground font-mono mt-0.5 space-y-0.5">
+                            <div>
+                              Req: {formatDate(req.createdAt)} · {req.bills.length} {req.bills.length === 1 ? 'slip' : 'slips'}
+                            </div>
+                            <div>
+                              Appr: {req.approvedAt ? formatDate(req.approvedAt) : '—'} · Paid: {req.paidAt ? formatDate(req.paidAt) : '—'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="shrink-0">{getStampBadge(req.status)}</div>
+                      </div>
+
+                      {/* Employee & Project */}
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <div>
+                          <div className="font-semibold text-foreground leading-tight">
+                            {req.requester.fullName}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">{deptName}</div>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-1">
+                          <strong className="text-foreground font-medium">{req.clientName}</strong>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-0.5">
+                            <User className="h-3 w-3 shrink-0" />
+                            {req.clientLocation}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Companions / Narration / Image */}
+                      {req.companions && req.companions.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[10px] text-muted-foreground mr-0.5">With:</span>
+                          {req.companions.map((c, idx) => (
+                            <Badge
+                              key={`${c.userId ?? 'manual'}-${idx}`}
+                              variant="secondary"
+                              className="px-1.5 py-0 text-[10px] font-normal"
+                            >
+                              {c.name}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                      {req.note && (
+                        <p className="rounded bg-muted/40 px-2 py-1.5 text-[11px] text-foreground break-words">
+                          <span className="font-semibold">Note:</span> {req.note}
+                        </p>
+                      )}
+                      {req.imageUrl && (
+                        <a
+                          href={req.imageUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 rounded border bg-background px-2 py-1 text-[11px] text-primary hover:underline"
+                        >
+                          <img
+                            src={req.imageUrl}
+                            alt="Receipt"
+                            className="h-8 w-12 rounded object-cover"
+                          />
+                          <span>View attached image</span>
+                        </a>
+                      )}
+
+                      {/* Amounts & Inline Reviewer Inputs */}
+                      <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/20 p-2">
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Prepared
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-foreground tabular-nums">
+                            {money(req.amount)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                            Approved (৳)
+                          </div>
+                          {canEditAmountCell ? (
+                            <Input
+                              type="number"
+                              min={0}
+                              max={req.amount}
+                              step="0.01"
+                              value={draft.approvedAmount}
+                              disabled={isWorking}
+                              onChange={(e) =>
+                                updateInlineDraft(req, { approvedAmount: e.target.value })
+                              }
+                              className={`mt-0.5 h-8 font-mono text-xs font-bold tabular-nums text-right ${
+                                isDeducted
+                                  ? 'text-amber-700 dark:text-amber-300 border-amber-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            />
+                          ) : (req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
+                            <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {money(req.approvedAmount)}
+                              {req.approvedAmount < req.amount && (
+                                <span className="ml-1 text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                                  (-{money(req.amount - req.approvedAmount)})
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 font-mono text-sm text-muted-foreground tabular-nums">
+                              {req.status === 'REJECTED' ? '৳0' : '—'}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="col-span-2 pt-1 border-t">
+                          <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">
+                            Reviewer Note
+                          </div>
+                          {canEditNoteCell ? (
+                            <Input
+                              type="text"
+                              maxLength={500}
+                              value={draft.note}
+                              disabled={isWorking}
+                              placeholder="Type remark..."
+                              onChange={(e) =>
+                                updateInlineDraft(req, { note: e.target.value })
+                              }
+                              className="h-8 text-xs bg-background"
+                            />
+                          ) : (
+                            <div className="text-[11px] text-muted-foreground break-words">
+                              {req.accountsNote || '—'}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Expandable Slips Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => toggleRowExpand(req.id)}
+                        className="flex w-full items-center justify-between rounded border bg-muted/30 px-2.5 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted/60 transition-colors"
+                      >
+                        <span>
+                          {isExpanded ? 'Hide' : 'View'} transit slips ({req.bills.length})
+                        </span>
+                        {isExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                      </button>
+
+                      {isExpanded && (
+                        <div className="space-y-1.5 rounded-md border bg-muted/15 p-2">
+                          {req.bills.map((bill) => (
+                            <div
+                              key={bill.id}
+                              className="flex items-start justify-between gap-2 rounded bg-background p-2 border text-[11px]"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="font-mono text-[10px] text-muted-foreground">
+                                  {formatDate(bill.date)} · {modeLabel(bill.mode)}
+                                </div>
+                                <div className="font-medium text-foreground break-words">
+                                  {bill.from} <ArrowRight className="inline h-3 w-3 text-muted-foreground mx-0.5" /> {bill.to}
+                                </div>
+                                <div className="text-muted-foreground break-words">{bill.purpose}</div>
+                              </div>
+                              <div className="font-mono font-bold text-foreground shrink-0 tabular-nums">
+                                {money(bill.amount)}
+                              </div>
+                            </div>
+                          ))}
+                          {req.amountInWords ? (
+                            <p className="text-[10px] italic font-serif text-muted-foreground px-1">
+                              {req.amountInWords}
+                            </p>
+                          ) : null}
+                          {req.pcNote ? (
+                            <p className="text-[10px] text-amber-700 dark:text-amber-300 px-1 flex items-center gap-1">
+                              <Scissors className="h-3 w-3 shrink-0" /> {req.pcNote}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {/* Action Buttons */}
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t">
+                        {req.status === 'PENDING' && (
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={isWorking || isOwnRequest}
+                              onClick={() =>
+                                void submitVerificationAction(
+                                  req,
+                                  'APPROVED',
+                                  draft.note,
+                                  draft.approvedAmount,
+                                )
+                              }
+                              className="h-8 flex-1 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs"
+                            >
+                              {isWorking ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              )}
+                              <span>Approve</span>
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isWorking || isOwnRequest}
+                              onClick={() =>
+                                void submitVerificationAction(
+                                  req,
+                                  'REJECTED',
+                                  draft.note,
+                                  draft.approvedAmount,
+                                )
+                              }
+                              className="h-8 flex-1 gap-1 text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              <span>Reject</span>
+                            </Button>
+                          </>
+                        )}
+
+                        {req.status === 'APPROVED' && permissions?.canMarkPaid && (
+                          <Button
+                            size="sm"
+                            disabled={isWorking}
+                            onClick={() =>
+                              void submitVerificationAction(
+                                req,
+                                'PAID',
+                                draft.note,
+                                String(req.approvedAmount ?? req.amount),
+                              )
+                            }
+                            className="h-8 w-full gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                          >
+                            {isWorking ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Wallet className="h-3.5 w-3.5" />
+                            )}
+                            <span>Mark Paid</span>
+                          </Button>
+                        )}
+
+                        {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
+                          <span className="text-[11px] text-blue-600 dark:text-blue-400 font-mono">
+                            Approved · Awaiting Payment
+                          </span>
+                        )}
+
+                        {req.status === 'PAID' && (
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Disbursed
+                          </span>
+                        )}
+
+                        {req.status === 'REJECTED' && (
+                          <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold font-mono flex items-center gap-1">
+                            <XCircle className="h-3.5 w-3.5" />
+                            Rejected
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Desktop / Tablet Spreadsheet Table */}
+              <div className="hidden md:block overflow-x-auto rounded-md border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 shadow-sm">
+                <table className="w-full min-w-[1200px] border-collapse text-xs">
                   <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-zinc-900 text-left font-semibold text-slate-700 dark:text-zinc-200">
                     <tr>
+                      {permissions?.canMarkPaid && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            checked={allEligibleSelected}
+                            onChange={toggleSelectAllEligible}
+                            disabled={eligiblePayRequests.length === 0}
+                            title={
+                              eligiblePayRequests.length > 0
+                                ? `Select all ${eligiblePayRequests.length} approved requests`
+                                : 'No approved requests available to select'
+                            }
+                            aria-label="Select all approved requests"
+                            className="h-3.5 w-3.5 rounded border-slate-300 accent-primary cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          />
+                        </th>
+                      )}
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 w-12 text-center">#</th>
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-28">Status</th>
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-36">Voucher / Submit</th>
+                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Dates</th>
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Employee</th>
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Project / Client</th>
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Accompanied By</th>
@@ -1270,6 +1740,21 @@ export function ConveyanceVerificationModule({
                       return (
                         <React.Fragment key={req.id}>
                           <tr className="odd:bg-white even:bg-slate-50/50 dark:odd:bg-zinc-950 dark:even:bg-zinc-900/30 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 transition-colors">
+                            {permissions?.canMarkPaid && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-1.5 text-center bg-slate-50 dark:bg-zinc-900/70">
+                                {req.status === 'APPROVED' ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedIds.includes(req.id)}
+                                    onChange={() => toggleSelectRow(req.id)}
+                                    aria-label={`Select request ${req.voucherNo ?? req.id}`}
+                                    className="h-3.5 w-3.5 rounded border-slate-300 accent-primary cursor-pointer"
+                                  />
+                                ) : (
+                                  <span className="text-[10px] text-slate-300 dark:text-zinc-700">—</span>
+                                )}
+                              </td>
+                            )}
                             <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-1.5 text-center bg-slate-50 dark:bg-zinc-900/70 font-mono text-[11px] text-slate-500">
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>{rowIndex + 1}</span>
@@ -1296,6 +1781,26 @@ export function ConveyanceVerificationModule({
                               </div>
                               <div className="text-[10px] text-muted-foreground font-mono">
                                 {formatDate(req.createdAt)}
+                              </div>
+                            </td>
+                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                              <div className="space-y-0.5 text-[10px] font-mono whitespace-nowrap">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-muted-foreground">Req:</span>
+                                  <span className="text-foreground">{formatDate(req.createdAt)}</span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-muted-foreground">Appr:</span>
+                                  <span className={req.approvedAt ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-muted-foreground'}>
+                                    {req.approvedAt ? formatDate(req.approvedAt) : '—'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-muted-foreground">Paid:</span>
+                                  <span className={req.paidAt ? 'text-blue-700 dark:text-blue-400 font-medium' : 'text-muted-foreground'}>
+                                    {req.paidAt ? formatDate(req.paidAt) : '—'}
+                                  </span>
+                                </div>
                               </div>
                             </td>
                             <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
@@ -1526,13 +2031,14 @@ export function ConveyanceVerificationModule({
                           {/* Expandable Breakdown Drawer */}
                           {isExpanded ? (
                             <tr className="bg-muted/15">
-                              <td colSpan={13} className="border border-slate-300 dark:border-zinc-700 p-3 sm:px-6">
+                              <td colSpan={permissions?.canMarkPaid ? 15 : 14} className="border border-slate-300 dark:border-zinc-700 p-3 sm:px-6">
                               <div className="rounded-lg border bg-background/80 p-3 space-y-2 shadow-inner">
-                                <div className="flex items-center justify-between text-xs font-mono font-semibold text-muted-foreground border-b pb-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold text-muted-foreground border-b pb-1.5">
                                   <span>Itemized Transit Details for Voucher № {req.voucherNo ?? req.id.slice(0, 8)}</span>
                                   <span>Amount in words: <em className="text-foreground font-serif">{req.amountInWords}</em></span>
                                 </div>
-                                <table className="w-full text-xs">
+                                <div className="overflow-x-auto">
+                                <table className="w-full min-w-[600px] text-xs">
                                   <thead>
                                     <tr className="text-muted-foreground border-b text-left">
                                       <th className="py-1.5 px-2">Date</th>
@@ -1566,6 +2072,7 @@ export function ConveyanceVerificationModule({
                                     ))}
                                   </tbody>
                                 </table>
+                                </div>
                                 {req.accountsNote ? (
                                   <div className="text-[11px] text-blue-700 dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/30 p-2 rounded border border-blue-100">
                                     <strong>Accounts Note:</strong> {req.accountsNote}
@@ -1621,40 +2128,77 @@ export function ConveyanceVerificationModule({
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
               ) : payload?.dateGroups.length ? (
-                <div className="overflow-x-auto rounded-md border">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b bg-muted/40 text-left font-semibold text-muted-foreground">
-                        <th className="p-3">{dateBy === 'submitted' ? 'Submit Date' : 'Bill Date'}</th>
-                        <th className="p-3">Trips Count</th>
-                        <th className="p-3">Requests</th>
-                        <th className="p-3 text-right">Requested</th>
-                        <th className="p-3 text-right">Approved</th>
-                        <th className="p-3 text-right">Paid</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {payload.dateGroups.map((group) => (
-                        <tr key={group.date} className="hover:bg-muted/20">
-                          <td className="p-3 font-semibold text-foreground">
+                <>
+                  {/* Mobile cards */}
+                  <div className="space-y-2.5 sm:hidden">
+                    {payload.dateGroups.map((group) => (
+                      <div
+                        key={group.date}
+                        className="rounded-md border bg-background p-3 text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b pb-1.5">
+                          <span className="font-semibold text-foreground">
                             {formatDate(group.date)}
-                          </td>
-                          <td className="p-3">{group.count}</td>
-                          <td className="p-3">{group.requestCount}</td>
-                          <td className="p-3 text-right font-medium tabular-nums">
-                            {money(group.amount)}
-                          </td>
-                          <td className="p-3 text-right font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {money(group.approvedAmount)}
-                          </td>
-                          <td className="p-3 text-right font-medium tabular-nums">
-                            {money(group.paidAmount)}
-                          </td>
+                          </span>
+                          <span className="text-[11px] text-muted-foreground font-mono">
+                            {group.count} trips · {group.requestCount} req
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px]">
+                          <div>
+                            <div className="text-muted-foreground">Requested</div>
+                            <div className="font-medium tabular-nums">{money(group.amount)}</div>
+                          </div>
+                          <div>
+                            <div className="text-muted-foreground">Approved</div>
+                            <div className="font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {money(group.approvedAmount)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-muted-foreground">Paid</div>
+                            <div className="font-medium tabular-nums">{money(group.paidAmount)}</div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {/* Desktop / tablet table */}
+                  <div className="hidden sm:block overflow-x-auto rounded-md border">
+                    <table className="w-full min-w-[540px] text-xs">
+                      <thead>
+                        <tr className="border-b bg-muted/40 text-left font-semibold text-muted-foreground">
+                          <th className="p-3 whitespace-nowrap">{dateBy === 'submitted' ? 'Submit Date' : 'Bill Date'}</th>
+                          <th className="p-3 whitespace-nowrap">Trips Count</th>
+                          <th className="p-3 whitespace-nowrap">Requests</th>
+                          <th className="p-3 text-right whitespace-nowrap">Requested</th>
+                          <th className="p-3 text-right whitespace-nowrap">Approved</th>
+                          <th className="p-3 text-right whitespace-nowrap">Paid</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y">
+                        {payload.dateGroups.map((group) => (
+                          <tr key={group.date} className="hover:bg-muted/20">
+                            <td className="p-3 font-semibold text-foreground whitespace-nowrap">
+                              {formatDate(group.date)}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">{group.count}</td>
+                            <td className="p-3 whitespace-nowrap">{group.requestCount}</td>
+                            <td className="p-3 text-right font-medium tabular-nums whitespace-nowrap">
+                              {money(group.amount)}
+                            </td>
+                            <td className="p-3 text-right font-medium text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                              {money(group.approvedAmount)}
+                            </td>
+                            <td className="p-3 text-right font-medium tabular-nums whitespace-nowrap">
+                              {money(group.paidAmount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               ) : (
                 <p className="py-8 text-center text-xs text-muted-foreground">
                   No conveyance bills in this period.
@@ -1679,40 +2223,77 @@ export function ConveyanceVerificationModule({
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
               ) : payload?.userTotals.length ? (
-                <div className="overflow-x-auto rounded-md border">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b bg-muted/40 text-left font-semibold text-muted-foreground">
-                        <th className="p-3">Employee Name</th>
-                        <th className="p-3">Trip Count</th>
-                        <th className="p-3">Requests Count</th>
-                        <th className="p-3 text-right">Total Requested</th>
-                        <th className="p-3 text-right">Total Approved</th>
-                        <th className="p-3 text-right">Total Paid</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {payload.userTotals.map((user) => (
-                        <tr key={user.userId} className="hover:bg-muted/20">
-                          <td className="p-3 font-semibold text-foreground">
+                <>
+                  {/* Mobile cards */}
+                  <div className="space-y-2.5 sm:hidden">
+                    {payload.userTotals.map((user) => (
+                      <div
+                        key={user.userId}
+                        className="rounded-md border bg-background p-3 text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b pb-1.5">
+                          <span className="font-semibold text-foreground truncate">
                             {user.name}
-                          </td>
-                          <td className="p-3">{user.count}</td>
-                          <td className="p-3">{user.requestCount}</td>
-                          <td className="p-3 text-right font-medium tabular-nums">
-                            {money(user.amount)}
-                          </td>
-                          <td className="p-3 text-right font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {money(user.approvedAmount)}
-                          </td>
-                          <td className="p-3 text-right font-medium tabular-nums">
-                            {money(user.paidAmount)}
-                          </td>
+                          </span>
+                          <span className="text-[11px] text-muted-foreground font-mono shrink-0">
+                            {user.count} trips · {user.requestCount} req
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px]">
+                          <div>
+                            <div className="text-muted-foreground">Requested</div>
+                            <div className="font-medium tabular-nums">{money(user.amount)}</div>
+                          </div>
+                          <div>
+                            <div className="text-muted-foreground">Approved</div>
+                            <div className="font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {money(user.approvedAmount)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-muted-foreground">Paid</div>
+                            <div className="font-medium tabular-nums">{money(user.paidAmount)}</div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {/* Desktop / tablet table */}
+                  <div className="hidden sm:block overflow-x-auto rounded-md border">
+                    <table className="w-full min-w-[540px] text-xs">
+                      <thead>
+                        <tr className="border-b bg-muted/40 text-left font-semibold text-muted-foreground">
+                          <th className="p-3 whitespace-nowrap">Employee Name</th>
+                          <th className="p-3 whitespace-nowrap">Trip Count</th>
+                          <th className="p-3 whitespace-nowrap">Requests Count</th>
+                          <th className="p-3 text-right whitespace-nowrap">Total Requested</th>
+                          <th className="p-3 text-right whitespace-nowrap">Total Approved</th>
+                          <th className="p-3 text-right whitespace-nowrap">Total Paid</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y">
+                        {payload.userTotals.map((user) => (
+                          <tr key={user.userId} className="hover:bg-muted/20">
+                            <td className="p-3 font-semibold text-foreground whitespace-nowrap">
+                              {user.name}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">{user.count}</td>
+                            <td className="p-3 whitespace-nowrap">{user.requestCount}</td>
+                            <td className="p-3 text-right font-medium tabular-nums whitespace-nowrap">
+                              {money(user.amount)}
+                            </td>
+                            <td className="p-3 text-right font-medium text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                              {money(user.approvedAmount)}
+                            </td>
+                            <td className="p-3 text-right font-medium tabular-nums whitespace-nowrap">
+                              {money(user.paidAmount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               ) : (
                 <p className="py-8 text-center text-xs text-muted-foreground">
                   No employee totals in this period.
@@ -1730,7 +2311,7 @@ export function ConveyanceVerificationModule({
           setReviewDialog((prev) => ({ ...prev, open }))
         }
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               {reviewDialog.action === 'APPROVED' ? (
@@ -1910,6 +2491,88 @@ export function ConveyanceVerificationModule({
                 : reviewDialog.action === 'REJECTED'
                 ? 'Confirm Rejection'
                 : 'Confirm Paid'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk Mark Paid Confirmation Dialog */}
+      <Dialog
+        open={bulkPayOpen}
+        onOpenChange={(open) => {
+          if (!bulkPaying) setBulkPayOpen(open)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Wallet className="h-5 w-5 text-primary" />
+              <span>Mark {selectedEligibleRequests.length} Requests as Paid</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Confirm disbursement for all selected approved conveyance requests.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border bg-muted/40 p-3 space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Selected requests:</span>
+                <strong className="font-mono text-foreground">
+                  {selectedEligibleRequests.length}
+                </strong>
+              </div>
+              <div className="flex justify-between border-t pt-1.5">
+                <span className="text-muted-foreground">Total approved payout:</span>
+                <strong className="font-mono text-primary">
+                  {money(selectedTotalAmount)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">
+                Accounts Note (optional, applied to selected)
+              </label>
+              <Textarea
+                rows={2}
+                value={bulkPayNote}
+                onChange={(e) => setBulkPayNote(e.target.value)}
+                placeholder="e.g., Disbursed via cash/bank batch..."
+                maxLength={500}
+                disabled={bulkPaying}
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setBulkPayOpen(false)}
+              disabled={bulkPaying}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void handleBulkMarkPaid()}
+              disabled={bulkPaying || selectedEligibleRequests.length === 0}
+              className="gap-1.5"
+            >
+              {bulkPaying ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Processing...</span>
+                </>
+              ) : (
+                <>
+                  <Wallet className="h-3.5 w-3.5" />
+                  <span>Confirm Mark Paid</span>
+                </>
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>
