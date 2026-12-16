@@ -578,31 +578,41 @@ export function CustomizedQuotationDocument({
         </View>
 
         {/* Global Fixed Header */}
-        <View style={styles.header} fixed>
-          <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
-          <View style={{ paddingTop: 3 }}>
-            <View style={styles.headerRuleRow}>
-              <View style={[styles.headerRule, { flexGrow: 1.65 }]} />
-              <Text style={styles.headerTitle}>{displayTitle.toUpperCase()}</Text>
-              <View style={[styles.headerRule, { flexGrow: 0.85 }]} />
-            </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View style={{ flex: 1 }}>
-                <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
+        <View
+          style={styles.header}
+          fixed
+          render={({ pageNumber }) => (
+            <>
+              <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
+              <View style={{ paddingTop: 3 }}>
+                <View style={styles.headerRuleRow}>
+                  <View style={[styles.headerRule, { flexGrow: 1.65 }]} />
+                  <Text style={styles.headerTitle}>{displayTitle.toUpperCase()}</Text>
+                  <View style={[styles.headerRule, { flexGrow: 0.85 }]} />
+                </View>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ flex: 1 }}>
+                    <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
+                  </View>
+                  <View style={styles.datePanel}>
+                    {pageNumber === 1 ? (
+                      <>
+                        <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+                        <Text style={styles.metaValue}>{formattedDate}</Text>
+                        {content.quotationCode ? (
+                          <>
+                            <Text style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}>Code</Text>
+                            <Text style={styles.metaValue}>{content.quotationCode}</Text>
+                          </>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </View>
+                </View>
               </View>
-              <View style={styles.datePanel}>
-                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
-                <Text style={styles.metaValue}>{formattedDate}</Text>
-                {content.quotationCode ? (
-                  <>
-                    <Text style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}>Code</Text>
-                    <Text style={styles.metaValue}>{content.quotationCode}</Text>
-                  </>
-                ) : null}
-              </View>
-            </View>
-          </View>
-        </View>
+            </>
+          )}
+        />
 
         {/* P R E P A R E D   F O R Block */}
         <View style={{ marginBottom: 14 }}>
@@ -633,6 +643,10 @@ export function CustomizedQuotationDocument({
           const floorLines = lines.filter((l) => l.sectionId === floor.id && l.included !== false)
 
           if (floorLines.length === 0) return null
+
+          const floorTotal = Math.round(
+            floorLines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0),
+          )
 
           return (
             <View key={floor.id} style={styles.tableWrapper}>
@@ -669,6 +683,20 @@ export function CustomizedQuotationDocument({
               ) : (
                 floorLines.map((line, idx) => renderLineRows(line, idx))
               )}
+
+              {floorTotal > 0 ? (
+                <>
+                  <View style={[styles.grandTotalRow, { marginTop: 10 }]} wrap={false}>
+                    <Text style={styles.grandTotalLabel}>
+                      TOTAL FOR {(floor.name || 'Floor').toUpperCase()}
+                    </Text>
+                    <Text style={styles.grandTotalValue}>{formatCurrency(floorTotal)}</Text>
+                  </View>
+                  <Text style={styles.inWords} wrap={false}>
+                    In Words: {amountInWordsTaka(floorTotal)}
+                  </Text>
+                </>
+              ) : null}
             </View>
           )
         })}
