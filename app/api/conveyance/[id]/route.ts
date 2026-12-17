@@ -3,6 +3,8 @@ import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts, isProjectCoordinator, resolveConveyanceCompanions } from '@/lib/conveyance'
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
+import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
+import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
@@ -144,6 +146,16 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   if (status === 'PAID' && current.status !== 'APPROVED') return NextResponse.json({ success: false, error: 'Only approved requests can be marked paid.' }, { status: 409 })
   if (['APPROVED', 'REJECTED'].includes(status) && current.status !== 'PENDING') return NextResponse.json({ success: false, error: 'This request has already been reviewed.' }, { status: 409 })
 
+  let paymentDetails: ConveyancePaymentDetails | null = null
+  if (status === 'PAID') {
+    const accountsConfig = await getSavedPaymentAccountsConfig()
+    const parsedPayment = parseConveyancePaymentDetails(body?.paymentDetails, accountsConfig)
+    if (!parsedPayment.ok) {
+      return NextResponse.json({ success: false, error: parsedPayment.error }, { status: 400 })
+    }
+    paymentDetails = parsedPayment.details
+  }
+
   const originalAmount = current.amount
 
   // PC-adjusted approved amount: validate if provided
@@ -186,12 +198,16 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         bills: { orderBy: { date: 'asc' } },
         companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
       } })
+      const afterPayload = JSON.parse(JSON.stringify(row)) as Record<string, unknown>
+      if (paymentDetails) {
+        afterPayload.paymentDetails = paymentDetails
+      }
       await tx.conveyanceAuditLog.create({ data: {
         requestId: id,
         actorId: actor.id,
         action: 'STATUS_CHANGED',
         beforeData,
-        afterData: JSON.parse(JSON.stringify(row)),
+        afterData: JSON.parse(JSON.stringify(afterPayload)),
       } })
       return row
     })

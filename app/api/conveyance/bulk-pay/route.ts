@@ -4,6 +4,8 @@ import prisma from '@/lib/prisma'
 import { getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
+import { parseConveyancePaymentDetails } from '@/lib/conveyance-payment'
+import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -30,6 +32,12 @@ export async function POST(request: NextRequest) {
   }
 
   const note = typeof body?.accountsNote === 'string' ? body.accountsNote.trim().slice(0, 500) : ''
+  const accountsConfig = await getSavedPaymentAccountsConfig()
+  const parsedPayment = parseConveyancePaymentDetails(body?.paymentDetails, accountsConfig)
+  if (!parsedPayment.ok) {
+    return NextResponse.json({ success: false, error: parsedPayment.error }, { status: 400 })
+  }
+  const paymentDetails = parsedPayment.details
   const departments = actor.userDepartments.map((r) => normalizeDepartmentName(r.department.name))
   const isAdmin = departments.includes('ADMIN')
 
@@ -70,13 +78,15 @@ export async function POST(request: NextRequest) {
           companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
         },
       })
+      const afterPayload = JSON.parse(JSON.stringify(row)) as Record<string, unknown>
+      afterPayload.paymentDetails = paymentDetails
       await tx.conveyanceAuditLog.create({
         data: {
           requestId: current.id,
           actorId: actor.id,
           action: 'STATUS_CHANGED',
           beforeData,
-          afterData: JSON.parse(JSON.stringify(row)),
+          afterData: JSON.parse(JSON.stringify(afterPayload)),
         },
       })
       results.push({ current, row })

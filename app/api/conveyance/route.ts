@@ -12,6 +12,8 @@ import {
   resolveConveyanceCompanions,
 } from '@/lib/conveyance'
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
+import { extractPaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
+import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
 
 export const runtime = 'nodejs'
@@ -48,11 +50,12 @@ export async function GET(request: NextRequest) {
     },
     orderBy: { createdAt: 'desc' },
   })
-  const [users, members] = await Promise.all([
+  const [users, members, paymentAccounts] = await Promise.all([
     manage
       ? prisma.user.findMany({ where: { isActive: true, conveyanceRequests: { some: {} } }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } })
       : Promise.resolve([]),
     prisma.user.findMany({ where: { isActive: true }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } }),
+    manage ? getSavedPaymentAccountsConfig() : Promise.resolve(null),
   ])
 
   const billRows = requests.flatMap((row) => row.bills.map((bill) => ({
@@ -141,16 +144,19 @@ export async function GET(request: NextRequest) {
       })
     : []
 
-  const statusDatesMap = new Map<string, { approvedAt: Date | null; paidAt: Date | null }>()
+  const statusDatesMap = new Map<string, { approvedAt: Date | null; paidAt: Date | null; paymentDetails: ConveyancePaymentDetails | null }>()
   for (const log of auditLogs) {
     const afterStatus =
       log.afterData && typeof log.afterData === 'object' && 'status' in log.afterData
         ? (log.afterData as { status?: unknown }).status
         : null
     if (afterStatus !== 'APPROVED' && afterStatus !== 'PAID') continue
-    const entry = statusDatesMap.get(log.requestId) ?? { approvedAt: null, paidAt: null }
+    const entry = statusDatesMap.get(log.requestId) ?? { approvedAt: null, paidAt: null, paymentDetails: null }
     if (afterStatus === 'APPROVED') entry.approvedAt = log.createdAt
-    if (afterStatus === 'PAID') entry.paidAt = log.createdAt
+    if (afterStatus === 'PAID') {
+      entry.paidAt = log.createdAt
+      entry.paymentDetails = extractPaymentDetails(log.afterData) ?? entry.paymentDetails
+    }
     statusDatesMap.set(log.requestId, entry)
   }
 
@@ -164,6 +170,7 @@ export async function GET(request: NextRequest) {
       ...row,
       approvedAt,
       paidAt,
+      paymentDetails: dates?.paymentDetails ?? null,
       amountInWords: takaAmountInWords(row.amount),
     }
   })
@@ -177,6 +184,7 @@ export async function GET(request: NextRequest) {
     dateGroups,
     monthGroups: [...monthGroups.entries()].map(([month, dates]) => ({ month, dates })),
     statusCounts,
+    paymentAccounts,
     permissions: {
       canApprove: true,
       canMarkPaid: isConveyanceAccounts(actor),

@@ -19,6 +19,23 @@ import { Textarea } from '@/components/ui/textarea'
 import { DateRangePicker } from '@/components/ui/date-range-picker'
 import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
 import {
+  EMPTY_PAYMENT_ACCOUNTS_CONFIG,
+  formatPaymentMethodLabel,
+  parseConveyancePaymentDetails,
+  type ConveyancePaymentAccountsConfig,
+  type ConveyancePaymentDetails,
+} from '@/lib/conveyance-payment'
+import { PaymentAccountsSettingsDialog } from '@/components/conveyance/payment-accounts-settings-dialog'
+import {
+  INITIAL_PAYMENT_FORM_STATE,
+  PaymentMethodFields,
+  type PaymentFormState,
+} from '@/components/conveyance/payment-method-fields'
+import {
+  PaymentLogDialog,
+  type PaymentLogItem,
+} from '@/components/conveyance/payment-log-dialog'
+import {
   AlertCircle,
   ArrowRight,
   Building2,
@@ -33,6 +50,7 @@ import {
   FileCheck2,
   FileDown,
   Filter,
+  History,
   LayoutGrid,
   List,
   Loader2,
@@ -40,6 +58,7 @@ import {
   RefreshCw,
   Scissors,
   Search,
+  Settings,
   ShieldCheck,
   User,
   Wallet,
@@ -83,6 +102,7 @@ type ConveyanceRow = {
   createdAt: string
   approvedAt?: string | null
   paidAt?: string | null
+  paymentDetails?: ConveyancePaymentDetails | null
   status: string
   voucherNo: string | null
   approvedAmount: number | null
@@ -145,6 +165,7 @@ type Payload = {
   dateGroups: DateGroup[]
   monthGroups: Array<{ month: string; dates: DateGroup[] }>
   statusCounts?: Record<string, number>
+  paymentAccounts?: ConveyancePaymentAccountsConfig | null
   permissions?: Permissions
 }
 
@@ -252,6 +273,10 @@ export function ConveyanceVerificationModule({
   const [bulkPayOpen, setBulkPayOpen] = useState(false)
   const [bulkPayNote, setBulkPayNote] = useState('')
   const [bulkPaying, setBulkPaying] = useState(false)
+  const [bulkPayForm, setBulkPayForm] = useState<PaymentFormState>(INITIAL_PAYMENT_FORM_STATE)
+  const [singlePayForm, setSinglePayForm] = useState<PaymentFormState>(INITIAL_PAYMENT_FORM_STATE)
+  const [accountsSettingsOpen, setAccountsSettingsOpen] = useState(false)
+  const [paymentLogOpen, setPaymentLogOpen] = useState(false)
 
   const getInlineDraft = (req: ConveyanceRow) =>
     inlineDrafts[req.id] ?? {
@@ -384,12 +409,16 @@ export function ConveyanceVerificationModule({
   const openActionDialog = (
     request: ConveyanceRow,
     action: 'APPROVED' | 'REJECTED' | 'PAID',
+    noteOverride?: string,
   ) => {
+    if (action === 'PAID') {
+      setSinglePayForm(INITIAL_PAYMENT_FORM_STATE)
+    }
     setReviewDialog({
       open: true,
       request,
       action,
-      note: '',
+      note: noteOverride ?? '',
       approvedAmount: action === 'APPROVED' ? String(request.amount) : '',
     })
   }
@@ -399,11 +428,15 @@ export function ConveyanceVerificationModule({
     action: 'APPROVED' | 'REJECTED' | 'PAID',
     note: string,
     approvedAmount: string,
+    paymentDetails?: ConveyancePaymentDetails,
   ) => {
     const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
     const bodyPayload: Record<string, unknown> = {
       status: action,
       accountsNote: note.trim() || undefined,
+    }
+    if (action === 'PAID' && paymentDetails) {
+      bodyPayload.paymentDetails = paymentDetails
     }
     if (action === 'APPROVED' && canAdjustApprovedAmount) {
       const parsed = parseFloat(approvedAmount)
@@ -454,15 +487,31 @@ export function ConveyanceVerificationModule({
     }
   }
 
+  const savedPaymentAccounts = payload?.paymentAccounts ?? EMPTY_PAYMENT_ACCOUNTS_CONFIG
+
   const handleConfirmAction = async () => {
     if (!reviewDialog.request || !reviewDialog.action) return
     const { request, action, note, approvedAmount } = reviewDialog
+    let resolvedPaymentDetails: ConveyancePaymentDetails | undefined
+    if (action === 'PAID') {
+      const parsed = parseConveyancePaymentDetails(singlePayForm, savedPaymentAccounts)
+      if (!parsed.ok) {
+        toast.error(parsed.error)
+        return
+      }
+      resolvedPaymentDetails = parsed.details
+    }
     setReviewDialog((prev) => ({ ...prev, open: false }))
-    await submitVerificationAction(request, action, note, approvedAmount)
+    await submitVerificationAction(request, action, note, approvedAmount, resolvedPaymentDetails)
   }
 
   const handleBulkMarkPaid = async () => {
     if (selectedEligibleRequests.length === 0) return
+    const parsedPayment = parseConveyancePaymentDetails(bulkPayForm, savedPaymentAccounts)
+    if (!parsedPayment.ok) {
+      toast.error(parsedPayment.error)
+      return
+    }
     setBulkPaying(true)
     try {
       const response = await fetch('/api/conveyance/bulk-pay', {
@@ -471,6 +520,7 @@ export function ConveyanceVerificationModule({
         body: JSON.stringify({
           ids: selectedEligibleRequests.map((r) => r.id),
           accountsNote: bulkPayNote.trim() || undefined,
+          paymentDetails: parsedPayment.details,
         }),
       })
       const data = await response.json()
@@ -605,6 +655,28 @@ export function ConveyanceVerificationModule({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {permissions?.canMarkPaid && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAccountsSettingsOpen(true)}
+                className="h-9 gap-1.5 text-xs"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Manage Our Accounts</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPaymentLogOpen(true)}
+                className="h-9 gap-1.5 text-xs"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>Payment Log</span>
+              </Button>
+            </>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -1333,6 +1405,7 @@ export function ConveyanceVerificationModule({
                       className="h-7 gap-1.5 px-3 text-xs"
                       onClick={() => {
                         setBulkPayNote('')
+                        setBulkPayForm(INITIAL_PAYMENT_FORM_STATE)
                         setBulkPayOpen(true)
                       }}
                       disabled={bulkPaying}
@@ -1630,14 +1703,7 @@ export function ConveyanceVerificationModule({
                           <Button
                             size="sm"
                             disabled={isWorking}
-                            onClick={() =>
-                              void submitVerificationAction(
-                                req,
-                                'PAID',
-                                draft.note,
-                                String(req.approvedAmount ?? req.amount),
-                              )
-                            }
+                            onClick={() => openActionDialog(req, 'PAID', draft.note)}
                             className="h-8 w-full gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                           >
                             {isWorking ? (
@@ -1986,14 +2052,7 @@ export function ConveyanceVerificationModule({
                                   <Button
                                     size="sm"
                                     disabled={isWorking}
-                                    onClick={() =>
-                                      void submitVerificationAction(
-                                        req,
-                                        'PAID',
-                                        draft.note,
-                                        String(req.approvedAmount ?? req.amount),
-                                      )
-                                    }
+                                    onClick={() => openActionDialog(req, 'PAID', draft.note)}
                                     className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                                   >
                                     {isWorking ? (
@@ -2012,10 +2071,20 @@ export function ConveyanceVerificationModule({
                                 )}
 
                                 {req.status === 'PAID' && (
-                                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
-                                    <CheckCircle2 className="h-3 w-3" />
-                                    Disbursed
-                                  </span>
+                                  <div className="flex flex-col items-end gap-0.5">
+                                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Disbursed
+                                    </span>
+                                    {req.paymentDetails && (
+                                      <span
+                                        className="text-[10px] font-mono text-muted-foreground max-w-[150px] truncate"
+                                        title={formatPaymentMethodLabel(req.paymentDetails)}
+                                      >
+                                        {formatPaymentMethodLabel(req.paymentDetails)}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
 
                                 {req.status === 'REJECTED' && (
@@ -2442,6 +2511,15 @@ export function ConveyanceVerificationModule({
             </div>
           )}
 
+          {reviewDialog.action === 'PAID' && (
+            <PaymentMethodFields
+              value={singlePayForm}
+              onChange={setSinglePayForm}
+              accounts={savedPaymentAccounts}
+              onOpenSettings={() => setAccountsSettingsOpen(true)}
+            />
+          )}
+
           <div className="space-y-1.5 py-1">
             <label className="text-xs font-medium text-foreground">
               {reviewDialog.action === 'REJECTED'
@@ -2530,6 +2608,14 @@ export function ConveyanceVerificationModule({
               </div>
             </div>
 
+            <PaymentMethodFields
+              value={bulkPayForm}
+              onChange={setBulkPayForm}
+              accounts={savedPaymentAccounts}
+              onOpenSettings={() => setAccountsSettingsOpen(true)}
+              disabled={bulkPaying}
+            />
+
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-foreground">
                 Accounts Note (optional, applied to selected)
@@ -2577,6 +2663,37 @@ export function ConveyanceVerificationModule({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PaymentAccountsSettingsDialog
+        open={accountsSettingsOpen}
+        onOpenChange={setAccountsSettingsOpen}
+        initialAccounts={savedPaymentAccounts}
+        onSaved={(accounts) => {
+          setPayload((prev) => (prev ? { ...prev, paymentAccounts: accounts } : prev))
+        }}
+      />
+
+      <PaymentLogDialog
+        open={paymentLogOpen}
+        onOpenChange={setPaymentLogOpen}
+        items={requests
+          .filter((r) => r.status === 'PAID')
+          .map(
+            (r): PaymentLogItem => ({
+              id: r.id,
+              voucherNo: r.voucherNo,
+              requesterName: r.requester.fullName,
+              clientName: r.clientName,
+              amount: r.approvedAmount ?? r.amount,
+              paidAt: r.paidAt ?? null,
+              reviewedByName: r.reviewedBy?.fullName ?? null,
+              accountsNote: r.accountsNote,
+              paymentDetails: r.paymentDetails ?? null,
+            }),
+          )}
+        formatDate={(v) => (v ? formatDate(v) : '—')}
+        formatMoney={money}
+      />
     </div>
   )
 }
