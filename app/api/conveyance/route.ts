@@ -29,18 +29,36 @@ export async function GET(request: NextRequest) {
   if (manage && !canVerifyConveyance(actor)) return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
   const date = parseConveyanceRange(params.get('startDate'), params.get('endDate'))
   if (!date) return NextResponse.json({ success: false, error: 'Invalid date range' }, { status: 400 })
-  const dateBy = params.get('dateBy') === 'submitted' ? 'submitted' : 'transportation'
-  const billWhere: Prisma.ConveyanceBillWhereInput = dateBy === 'submitted' ? {} : { date }
-  const where: Prisma.ConveyanceRequestWhereInput = dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }
-  if (!manage) where.requesterId = actor.id
-  const status = params.get('status')
-  if (manage && status && status !== 'ALL') where.status = status
+  const rawDateBy = params.get('dateBy')
+  const dateBy =
+    rawDateBy === 'submitted' || rawDateBy === 'approved' || rawDateBy === 'paid'
+      ? rawDateBy
+      : 'transportation'
+  const billWhere: Prisma.ConveyanceBillWhereInput =
+    dateBy === 'transportation' ? { date } : {}
+  const baseWhere: Prisma.ConveyanceRequestWhereInput =
+    dateBy === 'submitted'
+      ? { createdAt: date }
+      : dateBy === 'transportation'
+        ? { bills: { some: billWhere } }
+        : {}
+  if (!manage) baseWhere.requesterId = actor.id
   const requesterId = manage ? params.get('receivedBy') : null
-  if (requesterId) where.requesterId = requesterId
+  if (requesterId) baseWhere.requesterId = requesterId
   const voucher = manage ? params.get('voucher')?.trim() : ''
-  if (voucher) where.voucherNo = { contains: voucher, mode: 'insensitive' }
+  if (voucher) baseWhere.voucherNo = { contains: voucher, mode: 'insensitive' }
 
-  const requests = await prisma.conveyanceRequest.findMany({
+  const status = params.get('status')
+  const where: Prisma.ConveyanceRequestWhereInput = { ...baseWhere }
+  if (manage && status && status !== 'ALL') {
+    where.status = status
+  } else if (dateBy === 'approved') {
+    where.status = { in: ['APPROVED', 'PAID'] }
+  } else if (dateBy === 'paid') {
+    where.status = 'PAID'
+  }
+
+  const rawRequests = await prisma.conveyanceRequest.findMany({
     where,
     include: {
       requester: { select: { id: true, fullName: true, email: true, userDepartments: { select: { department: { select: { name: true } } } } } },
@@ -58,6 +76,82 @@ export async function GET(request: NextRequest) {
     manage ? getSavedPaymentAccountsConfig() : Promise.resolve(null),
   ])
 
+  const rawRequestIds = rawRequests.map((r) => r.id)
+  const auditLogs = rawRequestIds.length
+    ? await prisma.conveyanceAuditLog.findMany({
+        where: { requestId: { in: rawRequestIds }, action: 'STATUS_CHANGED' },
+        select: {
+          requestId: true,
+          createdAt: true,
+          afterData: true,
+          actor: { select: { fullName: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+    : []
+
+  const statusDatesMap = new Map<
+    string,
+    {
+      approvedAt: Date | null
+      approvedByName: string | null
+      paidAt: Date | null
+      paymentDetails: ConveyancePaymentDetails | null
+    }
+  >()
+  for (const log of auditLogs) {
+    const afterStatus =
+      log.afterData && typeof log.afterData === 'object' && 'status' in log.afterData
+        ? (log.afterData as { status?: unknown }).status
+        : null
+    if (afterStatus !== 'APPROVED' && afterStatus !== 'PAID') continue
+    const entry = statusDatesMap.get(log.requestId) ?? {
+      approvedAt: null,
+      approvedByName: null,
+      paidAt: null,
+      paymentDetails: null,
+    }
+    if (afterStatus === 'APPROVED') {
+      entry.approvedAt = log.createdAt
+      entry.approvedByName = log.actor?.fullName ?? entry.approvedByName
+    }
+    if (afterStatus === 'PAID') {
+      entry.paidAt = log.createdAt
+      entry.paymentDetails = extractPaymentDetails(log.afterData) ?? entry.paymentDetails
+    }
+    statusDatesMap.set(log.requestId, entry)
+  }
+
+  const enrichedRequests = rawRequests.map((row) => {
+    const dates = statusDatesMap.get(row.id)
+    const isApprovedOrPaid = row.status === 'APPROVED' || row.status === 'PAID'
+    const approvedAt =
+      dates?.approvedAt ?? (isApprovedOrPaid ? row.reviewedAt : null)
+    const approvedByName =
+      dates?.approvedByName ?? (isApprovedOrPaid ? row.reviewedBy?.fullName ?? null : null)
+    const paidAt =
+      dates?.paidAt ?? (row.status === 'PAID' ? row.reviewedAt : null)
+    return {
+      ...row,
+      approvedAt,
+      approvedByName,
+      paidAt,
+      paymentDetails: dates?.paymentDetails ?? null,
+      amountInWords: takaAmountInWords(row.amount),
+    }
+  })
+
+  const requests =
+    dateBy === 'approved'
+      ? enrichedRequests.filter(
+          (r) => r.approvedAt && r.approvedAt >= date.gte && r.approvedAt < date.lt,
+        )
+      : dateBy === 'paid'
+        ? enrichedRequests.filter(
+            (r) => r.paidAt && r.paidAt >= date.gte && r.paidAt < date.lt,
+          )
+        : enrichedRequests
+
   const billRows = requests.flatMap((row) => row.bills.map((bill) => ({
     ...bill,
     requestId: row.id,
@@ -66,7 +160,12 @@ export async function GET(request: NextRequest) {
     note: row.note,
     imageUrl: row.imageUrl,
     companions: row.companions,
-    submittedAt: row.createdAt,
+    submittedAt:
+      dateBy === 'approved'
+        ? (row.approvedAt ?? row.createdAt)
+        : dateBy === 'paid'
+          ? (row.paidAt ?? row.createdAt)
+          : row.createdAt,
     requester: row.requester,
     status: row.status,
     voucherNo: row.voucherNo,
@@ -84,7 +183,7 @@ export async function GET(request: NextRequest) {
     if (bill.status === 'PAID') total.paidAmount += bill.amount
     userTotalsMap.set(bill.requester.id, total)
 
-    const day = (dateBy === 'submitted' ? bill.submittedAt : bill.date).toISOString().slice(0, 10)
+    const day = (dateBy === 'transportation' ? bill.date : bill.submittedAt).toISOString().slice(0, 10)
     const group = dateGroupsMap.get(day) ?? { date: day, count: 0, requestIds: new Set<string>(), amount: 0, approvedAmount: 0, paidAmount: 0, bills: [] }
     group.count += 1
     group.requestIds.add(bill.requestId)
@@ -109,17 +208,18 @@ export async function GET(request: NextRequest) {
     paidAmount: roundMoney(billRows.reduce((sum, bill) => sum + (bill.status === 'PAID' ? bill.amount : 0), 0)),
   }
 
-    const statusGroup = manage
-    ? await prisma.conveyanceRequest.groupBy({
-        by: ['status'],
-        where: {
-          ...(dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }),
-          ...(requesterId ? { requesterId } : {}),
-          ...(voucher ? { voucherNo: { contains: voucher, mode: 'insensitive' } } : {}),
-        },
-        _count: { id: true },
-      })
-    : []
+    const statusGroup =
+    manage && (dateBy === 'submitted' || dateBy === 'transportation')
+      ? await prisma.conveyanceRequest.groupBy({
+          by: ['status'],
+          where: {
+            ...(dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }),
+            ...(requesterId ? { requesterId } : {}),
+            ...(voucher ? { voucherNo: { contains: voucher, mode: 'insensitive' } } : {}),
+          },
+          _count: { id: true },
+        })
+      : []
 
   const statusCounts: Record<string, number> = {
     ALL: 0,
@@ -128,52 +228,23 @@ export async function GET(request: NextRequest) {
     PAID: 0,
     REJECTED: 0,
   }
-  for (const item of statusGroup) {
-    if (item.status in statusCounts) {
-      statusCounts[item.status] = item._count.id
+  if (manage && (dateBy === 'approved' || dateBy === 'paid')) {
+    for (const req of requests) {
+      if (req.status in statusCounts) {
+        statusCounts[req.status] += 1
+      }
+      statusCounts.ALL += 1
     }
-    statusCounts.ALL += item._count.id
+  } else {
+    for (const item of statusGroup) {
+      if (item.status in statusCounts) {
+        statusCounts[item.status] = item._count.id
+      }
+      statusCounts.ALL += item._count.id
+    }
   }
 
-  const requestIds = requests.map((r) => r.id)
-  const auditLogs = requestIds.length
-    ? await prisma.conveyanceAuditLog.findMany({
-        where: { requestId: { in: requestIds }, action: 'STATUS_CHANGED' },
-        select: { requestId: true, createdAt: true, afterData: true },
-        orderBy: { createdAt: 'asc' },
-      })
-    : []
-
-  const statusDatesMap = new Map<string, { approvedAt: Date | null; paidAt: Date | null; paymentDetails: ConveyancePaymentDetails | null }>()
-  for (const log of auditLogs) {
-    const afterStatus =
-      log.afterData && typeof log.afterData === 'object' && 'status' in log.afterData
-        ? (log.afterData as { status?: unknown }).status
-        : null
-    if (afterStatus !== 'APPROVED' && afterStatus !== 'PAID') continue
-    const entry = statusDatesMap.get(log.requestId) ?? { approvedAt: null, paidAt: null, paymentDetails: null }
-    if (afterStatus === 'APPROVED') entry.approvedAt = log.createdAt
-    if (afterStatus === 'PAID') {
-      entry.paidAt = log.createdAt
-      entry.paymentDetails = extractPaymentDetails(log.afterData) ?? entry.paymentDetails
-    }
-    statusDatesMap.set(log.requestId, entry)
-  }
-
-  const responseRequests = requests.map((row) => {
-    const dates = statusDatesMap.get(row.id)
-    const approvedAt =
-      dates?.approvedAt ?? (row.status === 'APPROVED' ? row.reviewedAt : null)
-    const paidAt =
-      dates?.paidAt ?? (row.status === 'PAID' ? row.reviewedAt : null)
-    return {
-      ...row,
-      approvedAt,
-      paidAt,
-      paymentDetails: dates?.paymentDetails ?? null,
-      amountInWords: takaAmountInWords(row.amount),
-    }
-  })
+  const responseRequests = requests
   return NextResponse.json({
     success: true,
     requests: responseRequests,

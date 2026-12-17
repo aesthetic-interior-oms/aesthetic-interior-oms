@@ -101,6 +101,7 @@ type ConveyanceRow = {
   clientLocation: string
   createdAt: string
   approvedAt?: string | null
+  approvedByName?: string | null
   paidAt?: string | null
   paymentDetails?: ConveyancePaymentDetails | null
   status: string
@@ -254,6 +255,7 @@ export function ConveyanceVerificationModule({
   fullWidth = false,
 }: ConveyanceVerificationModuleProps) {
   const [range, setRange] = useState(initialRange)
+  const [dateFilterBy, setDateFilterBy] = useState<'submitted' | 'approved' | 'paid' | 'transportation'>(dateBy)
   const [pickerRange, setPickerRange] = useState<{ from?: Date; to?: Date }>(() => {
     const initial = initialRange()
     return { from: parseInputDate(initial.start), to: parseInputDate(initial.end) }
@@ -374,12 +376,12 @@ export function ConveyanceVerificationModule({
         view: 'verification',
         startDate: range.start,
         endDate: range.end,
-        ...(dateBy === 'submitted' ? { dateBy: 'submitted' } : {}),
+        dateBy: dateFilterBy,
         status,
         ...(receivedBy !== 'ALL' ? { receivedBy } : {}),
         ...(voucher.trim() ? { voucher: voucher.trim() } : {}),
       }),
-    [range, dateBy, receivedBy, voucher, status],
+    [range, dateFilterBy, receivedBy, voucher, status],
   )
 
   const load = useCallback(async () => {
@@ -862,9 +864,35 @@ export function ConveyanceVerificationModule({
             </div>
           </div>
 
-          <div className="grid gap-3 pt-2 border-t sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 pt-2 border-t sm:grid-cols-2 lg:grid-cols-5">
+            <label className="space-y-1 text-xs font-medium text-muted-foreground">
+              <span>Date Filter By</span>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-3 text-xs text-foreground"
+                value={dateFilterBy}
+                onChange={(e) =>
+                  setDateFilterBy(
+                    e.target.value as 'submitted' | 'approved' | 'paid' | 'transportation',
+                  )
+                }
+              >
+                <option value="submitted">Request Date</option>
+                <option value="approved">Approval Date</option>
+                <option value="paid">Payment Date</option>
+                <option value="transportation">Transportation Date</option>
+              </select>
+            </label>
+
             <div className="space-y-1 text-xs font-medium text-muted-foreground sm:col-span-2">
-              <span>{dateBy === 'submitted' ? 'Submit Date Range' : 'Transportation Date Range'}</span>
+              <span>
+                {dateFilterBy === 'submitted'
+                  ? 'Request Date Range'
+                  : dateFilterBy === 'approved'
+                    ? 'Approval Date Range'
+                    : dateFilterBy === 'paid'
+                      ? 'Payment Date Range'
+                      : 'Transportation Date Range'}
+              </span>
               <DateRangePicker
                 value={pickerRange}
                 onChange={(next) => {
@@ -882,7 +910,15 @@ export function ConveyanceVerificationModule({
                     })
                   }
                 }}
-                placeholder={dateBy === 'submitted' ? 'Select submit date range' : 'Select transportation date range'}
+                placeholder={
+                  dateFilterBy === 'submitted'
+                    ? 'Select request date range'
+                    : dateFilterBy === 'approved'
+                      ? 'Select approval date range'
+                      : dateFilterBy === 'paid'
+                        ? 'Select payment date range'
+                        : 'Select transportation date range'
+                }
                 className="w-full"
               />
             </div>
@@ -1549,34 +1585,49 @@ export function ConveyanceVerificationModule({
                             Approved (৳)
                           </div>
                           {canEditAmountCell ? (
-                            <Input
-                              type="number"
-                              min={0}
-                              max={req.amount}
-                              step="0.01"
-                              value={draft.approvedAmount}
-                              disabled={isWorking}
-                              onChange={(e) =>
-                                updateInlineDraft(req, { approvedAmount: e.target.value })
-                              }
-                              className={`mt-0.5 h-8 font-mono text-xs font-bold tabular-nums text-right ${
-                                isDeducted
-                                  ? 'text-amber-700 dark:text-amber-300 border-amber-400'
-                                  : 'text-emerald-700 dark:text-emerald-400'
-                              }`}
-                            />
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              <span title="Not approved yet" className="shrink-0 flex items-center">
+                                <XCircle className="h-4 w-4 text-rose-500" />
+                              </span>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={req.amount}
+                                step="0.01"
+                                value={draft.approvedAmount}
+                                disabled={isWorking}
+                                onChange={(e) =>
+                                  updateInlineDraft(req, { approvedAmount: e.target.value })
+                                }
+                                className={`h-8 font-mono text-xs font-bold tabular-nums text-right ${
+                                  isDeducted
+                                    ? 'text-amber-700 dark:text-amber-300 border-amber-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              />
+                            </div>
                           ) : (req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
-                            <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                              {money(req.approvedAmount)}
-                              {req.approvedAmount < req.amount && (
-                                <span className="ml-1 text-[10px] font-normal text-amber-600 dark:text-amber-400">
-                                  (-{money(req.amount - req.approvedAmount)})
-                                </span>
+                            <div className="mt-0.5">
+                              <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                {money(req.approvedAmount)}
+                                {req.approvedAmount < req.amount && (
+                                  <span className="ml-1 text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                                    (-{money(req.amount - req.approvedAmount)})
+                                  </span>
+                                )}
+                              </div>
+                              {req.approvedByName && (
+                                <div className="text-[10px] text-muted-foreground truncate">
+                                  by {req.approvedByName}
+                                </div>
                               )}
                             </div>
                           ) : (
-                            <div className="mt-0.5 font-mono text-sm text-muted-foreground tabular-nums">
-                              {req.status === 'REJECTED' ? '৳0' : '—'}
+                            <div className="mt-0.5 flex items-center gap-1 text-rose-500" title="Not approved yet">
+                              <XCircle className="h-4 w-4" />
+                              {req.status === 'REJECTED' && (
+                                <span className="font-mono text-xs text-muted-foreground">৳0</span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1946,7 +1997,10 @@ export function ConveyanceVerificationModule({
                             </td>
                             <td className="border border-slate-300 dark:border-zinc-700 p-0 text-right bg-emerald-50/30 dark:bg-emerald-950/10">
                               {canEditAmountCell ? (
-                                <div className="flex flex-col">
+                                <div className="flex items-center gap-1 px-1.5">
+                                  <span title="Not approved yet" className="shrink-0 flex items-center">
+                                    <XCircle className="h-3.5 w-3.5 text-rose-500" />
+                                  </span>
                                   <input
                                     type="number"
                                     min={0}
@@ -1960,23 +2014,39 @@ export function ConveyanceVerificationModule({
                                       updateInlineDraft(req, { approvedAmount: e.target.value })
                                     }
                                     onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'amount')}
-                                    className={`h-9 w-full bg-transparent px-2.5 text-right font-mono text-xs font-bold tabular-nums outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
+                                    className={`h-9 w-full bg-transparent px-1 text-right font-mono text-xs font-bold tabular-nums outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
                                       isDeducted ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
                                     }`}
                                   />
                                 </div>
                               ) : (req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
-                                <div className="px-2.5 py-1.5 font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                  {money(req.approvedAmount)}
+                                <div className="px-2.5 py-1.5 text-right">
+                                  <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                    {money(req.approvedAmount)}
+                                  </div>
                                   {req.approvedAmount < req.amount && (
-                                    <div className="text-[10px] text-amber-600 dark:text-amber-400 font-normal">
+                                    <div className="text-[10px] font-mono text-amber-600 dark:text-amber-400 font-normal">
                                       -{money(req.amount - req.approvedAmount)}
+                                    </div>
+                                  )}
+                                  {req.approvedByName && (
+                                    <div
+                                      className="text-[10px] text-muted-foreground truncate max-w-[125px] ml-auto"
+                                      title={`Approved by ${req.approvedByName}`}
+                                    >
+                                      by {req.approvedByName}
                                     </div>
                                   )}
                                 </div>
                               ) : (
-                                <div className="px-2.5 py-1.5 font-mono text-muted-foreground tabular-nums">
-                                  {req.status === 'REJECTED' ? '৳0' : '—'}
+                                <div
+                                  className="px-2.5 py-1.5 flex items-center justify-end gap-1 text-rose-500"
+                                  title="Not approved yet"
+                                >
+                                  <XCircle className="h-4 w-4" />
+                                  {req.status === 'REJECTED' && (
+                                    <span className="font-mono text-xs text-muted-foreground">৳0</span>
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -2237,7 +2307,15 @@ export function ConveyanceVerificationModule({
                     <table className="w-full min-w-[540px] text-xs">
                       <thead>
                         <tr className="border-b bg-muted/40 text-left font-semibold text-muted-foreground">
-                          <th className="p-3 whitespace-nowrap">{dateBy === 'submitted' ? 'Submit Date' : 'Bill Date'}</th>
+                          <th className="p-3 whitespace-nowrap">
+                            {dateFilterBy === 'submitted'
+                              ? 'Request Date'
+                              : dateFilterBy === 'approved'
+                                ? 'Approval Date'
+                                : dateFilterBy === 'paid'
+                                  ? 'Payment Date'
+                                  : 'Bill Date'}
+                          </th>
                           <th className="p-3 whitespace-nowrap">Trips Count</th>
                           <th className="p-3 whitespace-nowrap">Requests</th>
                           <th className="p-3 text-right whitespace-nowrap">Requested</th>
