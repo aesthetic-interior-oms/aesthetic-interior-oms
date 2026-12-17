@@ -31,6 +31,7 @@ import {
   Activity,
   Monitor,
   HardHat,
+  ShieldCheck,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/components/theme-provider'
@@ -1264,6 +1265,11 @@ const navigationGroups: Record<string, NavGroup[]> = {
           icon: Package,
           label: 'Project Indents',
           href: '/procurement/indents',
+        },
+        {
+          icon: ShieldCheck,
+          label: 'Indent Approvals',
+          href: '/procurement/indent-approvals',
         },
         {
           icon: CheckSquare,

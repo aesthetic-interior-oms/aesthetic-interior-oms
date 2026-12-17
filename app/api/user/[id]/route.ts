@@ -5,6 +5,8 @@ import { requireDatabaseRoles } from "@/lib/authz";
 import { LeadAssignmentDepartment, NotificationType, Prisma } from "@/generated/prisma/client";
 import { VISIT_TEAM_CO_LEADER_ROLE, VISIT_TEAM_LEADER_ROLE } from "@/lib/visit-team-roles";
 import { JR_ARCHITECT_CO_LEADER_ROLE, JR_ARCHITECT_LEADER_ROLE } from "@/lib/jr-architecture-roles";
+import { BOQ_TEAM_LEADER_ROLE, BOQ_TEAM_MEMBER_ROLE } from "@/lib/boq-roles";
+import { PROCUREMENT_TEAM_LEADER_ROLE, PROCUREMENT_TEAM_MEMBER_ROLE } from "@/lib/procurement-roles";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -35,6 +37,10 @@ async function resolveRolesWithAutoCreate(tx: Prisma.TransactionClient, roleName
     VISIT_TEAM_CO_LEADER_ROLE,
     JR_ARCHITECT_LEADER_ROLE,
     JR_ARCHITECT_CO_LEADER_ROLE,
+    BOQ_TEAM_LEADER_ROLE,
+    BOQ_TEAM_MEMBER_ROLE,
+    PROCUREMENT_TEAM_LEADER_ROLE,
+    PROCUREMENT_TEAM_MEMBER_ROLE,
   ]);
 
   const creatableMissing = missing.filter((name) => autoCreatable.has(name));
@@ -44,20 +50,24 @@ async function resolveRolesWithAutoCreate(tx: Prisma.TransactionClient, roleName
     throw new Error(`Unknown role(s): ${nonCreatableMissing.join(", ")}`);
   }
 
+  const roleDescriptions: Record<string, string> = {
+    [VISIT_TEAM_LEADER_ROLE]: "Visit Team leader with schedule queue oversight access",
+    [VISIT_TEAM_CO_LEADER_ROLE]: "Visit Team co-leader with schedule queue oversight access",
+    [JR_ARCHITECT_LEADER_ROLE]: "JR Architect leader with visit-complete queue assignment oversight access",
+    [JR_ARCHITECT_CO_LEADER_ROLE]: "JR Architect co-leader role",
+    [BOQ_TEAM_LEADER_ROLE]: "BOQ Team leader with approval and assignment oversight access",
+    [BOQ_TEAM_MEMBER_ROLE]: "BOQ Team member role",
+    [PROCUREMENT_TEAM_LEADER_ROLE]: "Procurement Team leader with indent and PO approval oversight",
+    [PROCUREMENT_TEAM_MEMBER_ROLE]: "Procurement Team member role",
+  };
+
   for (const roleName of creatableMissing) {
     await tx.role.upsert({
       where: { name: roleName },
       update: {},
       create: {
         name: roleName,
-        description:
-          roleName === VISIT_TEAM_LEADER_ROLE
-            ? "Visit Team leader with schedule queue oversight access"
-            : roleName === VISIT_TEAM_CO_LEADER_ROLE
-              ? "Visit Team co-leader with schedule queue oversight access"
-              : roleName === JR_ARCHITECT_LEADER_ROLE
-                ? "JR Architect leader with visit-complete queue assignment oversight access"
-                : "JR Architect co-leader role",
+        description: roleDescriptions[roleName] ?? roleName,
       },
     });
   }
