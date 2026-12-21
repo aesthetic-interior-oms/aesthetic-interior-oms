@@ -577,7 +577,7 @@ export function CustomizedQuotationDocument({
           <Image src={`${getBaseUrl()}/android-chrome-512x512.png`} style={{ width: 400, height: 400 }} />
         </View>
 
-        {/* Global Fixed Header */}
+        {/* Global Fixed Header (repeats on every page, without dates) */}
         <View style={styles.header} fixed>
           <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
           <View style={{ paddingTop: 3 }}>
@@ -590,25 +590,24 @@ export function CustomizedQuotationDocument({
               <View style={{ flex: 1 }}>
                 <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
               </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Page-1-only Date Panel (non-fixed absolute overlay aligned with header) */}
+        <View style={styles.header}>
+          <View style={{ paddingTop: 3 }}>
+            <View style={[styles.headerRuleRow, { opacity: 0 }]}>
+              <Text style={styles.headerTitle}>{displayTitle.toUpperCase()}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
               <View style={styles.datePanel}>
-                <Text
-                  style={[styles.metaLabel, { textAlign: 'right' }]}
-                  render={({ pageNumber }) => (pageNumber === 1 ? 'Prepared Date' : '')}
-                />
-                <Text
-                  style={styles.metaValue}
-                  render={({ pageNumber }) => (pageNumber === 1 ? formattedDate : '')}
-                />
+                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
+                <Text style={styles.metaValue}>{formattedDate}</Text>
                 {content.quotationCode ? (
                   <>
-                    <Text
-                      style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}
-                      render={({ pageNumber }) => (pageNumber === 1 ? 'Code' : '')}
-                    />
-                    <Text
-                      style={styles.metaValue}
-                      render={({ pageNumber }) => (pageNumber === 1 ? content.quotationCode : '')}
-                    />
+                    <Text style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}>Code</Text>
+                    <Text style={styles.metaValue}>{content.quotationCode}</Text>
                   </>
                 ) : null}
               </View>

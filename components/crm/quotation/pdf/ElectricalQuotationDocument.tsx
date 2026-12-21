@@ -317,7 +317,7 @@ function formatMoney(value: number) {
   return Math.round(value).toLocaleString('en-BD')
 }
 
-function GlobalHeader({ date, expiryMonth, isApprox }: { date: string; expiryMonth?: string; isApprox: boolean }) {
+function GlobalHeader({ isApprox }: { isApprox: boolean }) {
   return (
     <View style={styles.header} fixed>
       <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
@@ -331,6 +331,20 @@ function GlobalHeader({ date, expiryMonth, isApprox }: { date: string; expiryMon
           <View style={{ flex: 1 }}>
             <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
           </View>
+        </View>
+      </View>
+    </View>
+  )
+}
+
+function FirstPageHeaderDates({ date, expiryMonth, isApprox }: { date: string; expiryMonth?: string; isApprox: boolean }) {
+  return (
+    <View style={styles.header}>
+      <View style={{ paddingTop: 3 }}>
+        <View style={[styles.headerRuleRow, { opacity: 0 }]}>
+          <Text style={styles.headerTitle}>{isApprox ? 'Approximate Quotation' : 'Quotation'}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
           <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
             <View style={{ alignItems: 'flex-end' }}>
               <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
@@ -546,7 +560,8 @@ export function ElectricalQuotationDocument({
         <View style={styles.watermark} fixed>
           <Image src={`${getBaseUrl()}/android-chrome-512x512.png`} style={{ width: 400, height: 400 }} />
         </View>
-        <GlobalHeader date={content.quotationDate} expiryMonth={content.expiryMonth} isApprox={isApproxVariant} />
+        <GlobalHeader isApprox={isApproxVariant} />
+        <FirstPageHeaderDates date={content.quotationDate} expiryMonth={content.expiryMonth} isApprox={isApproxVariant} />
         <Footer isApprox={isApproxVariant} />
 
         <View style={styles.client}>
