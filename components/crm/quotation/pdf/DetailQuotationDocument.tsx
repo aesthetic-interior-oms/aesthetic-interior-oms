@@ -390,7 +390,7 @@ const GlobalHeader = ({
             {showDate ? (
               <>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+                  <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
                   <Text style={styles.metaValue}>{formattedDate}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>

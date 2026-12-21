@@ -593,7 +593,7 @@ export function CustomizedQuotationDocument({
               <View style={styles.datePanel}>
                 <Text
                   style={[styles.metaLabel, { textAlign: 'right' }]}
-                  render={({ pageNumber }) => (pageNumber === 1 ? 'Quotation Date' : '')}
+                  render={({ pageNumber }) => (pageNumber === 1 ? 'Prepared Date' : '')}
                 />
                 <Text
                   style={styles.metaValue}

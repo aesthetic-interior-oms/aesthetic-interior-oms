@@ -10,6 +10,7 @@ import {
   formatDetailAmount,
 } from '@/lib/detail-quotation-format'
 import { calculateElectricalGrandTotal } from '@/lib/electrical-quotation-template'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 import { amountInWordsTaka } from '@/lib/number-to-words'
 
 // ─── Constants ──────────────────────────────────────────────────────────────
@@ -253,8 +254,9 @@ const WatermarkBackground = () => (
   </View>
 )
 
-const GlobalHeader = ({ date }: { date: string }) => {
+const GlobalHeader = ({ date, expiryMonth }: { date: string; expiryMonth?: string | null }) => {
   const formattedDate = formatDateString(date)
+  const formattedExpiryDate = formatDateString(resolveQuotationExpiryIso(date, expiryMonth))
   return (
     <View style={styles.header} fixed>
       <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
@@ -268,9 +270,15 @@ const GlobalHeader = ({ date }: { date: string }) => {
           <View style={{ flex: 1 }}>
             <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
           </View>
-          <View style={styles.datePanel}>
-            <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
-            <Text style={styles.metaValue}>{formattedDate}</Text>
+          <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
+              <Text style={styles.metaValue}>{formattedDate}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Expiry Date</Text>
+              <Text style={styles.metaValue}>{formattedExpiryDate}</Text>
+            </View>
           </View>
         </View>
       </View>
@@ -379,7 +387,44 @@ export function SummaryDocument({
 
   const displayDate = quotationDate ?? today.toISOString().slice(0, 10)
 
+  const summaryRows: Array<{ key: string; sl: number; name: string; amountText: string }> = []
   let sl = 0
+  for (const entry of floorSummaries) {
+    sl += 1
+    summaryRows.push({
+      key: entry.floor.id,
+      sl,
+      name: (entry.floor.name || 'FLOOR WORKS').toUpperCase(),
+      amountText: formatDetailAmount(entry.total),
+    })
+  }
+  if (furnitureTotal !== null && furnitureTotal > 0) {
+    sl += 1
+    summaryRows.push({
+      key: 'furniture-works',
+      sl,
+      name: 'FURNITURE WORKS',
+      amountText: formatDetailAmount(furnitureTotal),
+    })
+  }
+  if (electricalTotal !== null && electricalTotal > 0) {
+    sl += 1
+    summaryRows.push({
+      key: 'electrical-works',
+      sl,
+      name: 'ELECTRICAL WORKS',
+      amountText: `${formatDetailAmount(electricalTotal)}${electricalIsApprox ? ' (approx.)' : ''}`,
+    })
+  }
+  customizedList.forEach((item, idx) => {
+    sl += 1
+    summaryRows.push({
+      key: item.draftKey || `customized-${idx}`,
+      sl,
+      name: (item.title?.trim() || 'QUOTATION').toUpperCase(),
+      amountText: formatDetailAmount(item.grandTotal),
+    })
+  })
 
   return (
     <Document>
@@ -388,7 +433,7 @@ export function SummaryDocument({
         <WatermarkBackground />
 
         {/* Header */}
-        <GlobalHeader date={displayDate} />
+        <GlobalHeader date={displayDate} expiryMonth={detailContent?.expiryMonth} />
 
         {/* Footer */}
         <FooterFixed generatedAt={generatedAt} />
@@ -420,70 +465,16 @@ export function SummaryDocument({
             </Text>
           </View>
 
-          {/* Detail Quotation Rows */}
-          {floorSummaries.map((entry) => {
-            sl += 1
-            const displayName = (entry.floor.name || 'FLOOR WORKS').toUpperCase()
-
-            return (
-              <View key={entry.floor.id} style={styles.tRow} wrap={false}>
-                <Text style={[styles.tdCol, styles.wSl]}>{sl}</Text>
-                <Text style={[styles.tdCol, styles.wSumName]}>{displayName}</Text>
-                <Text style={[styles.tdCol, styles.summaryTdCol, styles.wSumTotal, styles.tdColLast]}>
-                  {formatDetailAmount(entry.total)}
-                </Text>
-              </View>
-            )
-          })}
-
-          {/* Furniture Row */}
-          {furnitureTotal !== null && furnitureTotal > 0 && (
-            (() => {
-              sl += 1
-              return (
-                <View style={styles.tRow} wrap={false}>
-                  <Text style={[styles.tdCol, styles.wSl]}>{sl}</Text>
-                  <Text style={[styles.tdCol, styles.wSumName]}>FURNITURE WORKS</Text>
-                  <Text style={[styles.tdCol, styles.summaryTdCol, styles.wSumTotal, styles.tdColLast]}>
-                    {formatDetailAmount(furnitureTotal)}
-                  </Text>
-                </View>
-              )
-            })()
-          )}
-
-          {/* Electrical Row */}
-          {electricalTotal !== null && electricalTotal > 0 && (
-            (() => {
-              sl += 1
-              return (
-                <View style={styles.tRow} wrap={false}>
-                  <Text style={[styles.tdCol, styles.wSl]}>{sl}</Text>
-                  <Text style={[styles.tdCol, styles.wSumName]}>
-                    ELECTRICAL WORKS
-                  </Text>
-                  <Text style={[styles.tdCol, styles.summaryTdCol, styles.wSumTotal, styles.tdColLast]}>
-                    {formatDetailAmount(electricalTotal)}{electricalIsApprox ? ' (approx.)' : ''}
-                  </Text>
-                </View>
-              )
-            })()
-          )}
-
-          {/* Customized Quotation Rows — displaying the REAL user-defined name */}
-          {customizedList.map((item, idx) => {
-            sl += 1
-            const realTitle = (item.title?.trim() || 'QUOTATION').toUpperCase()
-            return (
-              <View key={item.draftKey || `customized-${idx}`} style={styles.tRow} wrap={false}>
-                <Text style={[styles.tdCol, styles.wSl]}>{sl}</Text>
-                <Text style={[styles.tdCol, styles.wSumName]}>{realTitle}</Text>
-                <Text style={[styles.tdCol, styles.summaryTdCol, styles.wSumTotal, styles.tdColLast]}>
-                  {formatDetailAmount(item.grandTotal)}
-                </Text>
-              </View>
-            )
-          })}
+          {/* Summary Rows */}
+          {summaryRows.map((row) => (
+            <View key={row.key} style={styles.tRow} wrap={false}>
+              <Text style={[styles.tdCol, styles.wSl]}>{row.sl}</Text>
+              <Text style={[styles.tdCol, styles.wSumName]}>{row.name}</Text>
+              <Text style={[styles.tdCol, styles.summaryTdCol, styles.wSumTotal, styles.tdColLast]}>
+                {row.amountText}
+              </Text>
+            </View>
+          ))}
         </View>
 
         {/* Grand Total */}

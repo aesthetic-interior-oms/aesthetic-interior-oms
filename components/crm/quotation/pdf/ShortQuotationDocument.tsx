@@ -134,7 +134,7 @@ const GlobalHeader = ({ content, showDate = true }: { content: ShortQuotationCon
           {showDate ? (
             <>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
                 <Text style={styles.metaValue}>{formatShortQuotationDate(content.quotationDate)}</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>

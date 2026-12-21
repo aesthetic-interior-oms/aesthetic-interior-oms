@@ -84,7 +84,7 @@ function GlobalHeader({ date, expiryMonth }: { date: string; expiryMonth?: strin
         <View style={{ flex: 1 }}><Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} /></View>
         <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
           <View style={{ alignItems: 'flex-end' }}>
-            <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
+            <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
             <Text style={styles.metaValue}>{formatDate(date)}</Text>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
