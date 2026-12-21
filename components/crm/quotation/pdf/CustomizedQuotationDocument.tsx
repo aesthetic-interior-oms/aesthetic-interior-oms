@@ -578,41 +578,43 @@ export function CustomizedQuotationDocument({
         </View>
 
         {/* Global Fixed Header */}
-        <View
-          style={styles.header}
-          fixed
-          render={({ pageNumber }) => (
-            <>
-              <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
-              <View style={{ paddingTop: 3 }}>
-                <View style={styles.headerRuleRow}>
-                  <View style={[styles.headerRule, { flexGrow: 1.65 }]} />
-                  <Text style={styles.headerTitle}>{displayTitle.toUpperCase()}</Text>
-                  <View style={[styles.headerRule, { flexGrow: 0.85 }]} />
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <View style={{ flex: 1 }}>
-                    <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
-                  </View>
-                  <View style={styles.datePanel}>
-                    {pageNumber === 1 ? (
-                      <>
-                        <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Quotation Date</Text>
-                        <Text style={styles.metaValue}>{formattedDate}</Text>
-                        {content.quotationCode ? (
-                          <>
-                            <Text style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}>Code</Text>
-                            <Text style={styles.metaValue}>{content.quotationCode}</Text>
-                          </>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </View>
-                </View>
+        <View style={styles.header} fixed>
+          <Image src={`${getBaseUrl()}/backgrounddata.svg`} style={styles.headerPattern} />
+          <View style={{ paddingTop: 3 }}>
+            <View style={styles.headerRuleRow}>
+              <View style={[styles.headerRule, { flexGrow: 1.65 }]} />
+              <Text style={styles.headerTitle}>{displayTitle.toUpperCase()}</Text>
+              <View style={[styles.headerRule, { flexGrow: 0.85 }]} />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flex: 1 }}>
+                <Image src={`${getBaseUrl()}/Logo/HeaderLogo.png`} style={{ width: 154 }} />
               </View>
-            </>
-          )}
-        />
+              <View style={styles.datePanel}>
+                <Text
+                  style={[styles.metaLabel, { textAlign: 'right' }]}
+                  render={({ pageNumber }) => (pageNumber === 1 ? 'Quotation Date' : '')}
+                />
+                <Text
+                  style={styles.metaValue}
+                  render={({ pageNumber }) => (pageNumber === 1 ? formattedDate : '')}
+                />
+                {content.quotationCode ? (
+                  <>
+                    <Text
+                      style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}
+                      render={({ pageNumber }) => (pageNumber === 1 ? 'Code' : '')}
+                    />
+                    <Text
+                      style={styles.metaValue}
+                      render={({ pageNumber }) => (pageNumber === 1 ? content.quotationCode : '')}
+                    />
+                  </>
+                ) : null}
+              </View>
+            </View>
+          </View>
+        </View>
 
         {/* P R E P A R E D   F O R Block */}
         <View style={{ marginBottom: 14 }}>
