@@ -881,8 +881,8 @@ const navigationGroups: Record<string, NavGroup[]> = {
       items: [
         {
           icon: Receipt,
-          label: 'Conveyance',
-          href: '/conveyance',
+          label: 'Conveyance Verification',
+          href: '/crm/pc/conveyance',
         },
         {
           icon: CheckSquare,

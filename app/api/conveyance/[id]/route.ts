@@ -145,9 +145,35 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     include: {
       bills: { orderBy: { date: 'asc' } },
       companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+      requester: {
+        select: {
+          userDepartments: { select: { department: { select: { name: true } } } },
+          userRoles: { select: { role: { select: { name: true } } } },
+        },
+      },
     },
   })
   if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
+
+  // Project Coordinator conveyance requests can ONLY be approved/rejected by Accounts or Admin
+  const requesterDepts = (current.requester?.userDepartments ?? []).map((r) =>
+    normalizeDepartmentName(r.department.name),
+  )
+  const requesterRoles = (current.requester?.userRoles ?? []).map((r) =>
+    r.role.name.trim().toUpperCase().replace(/\s+/g, '_'),
+  )
+  const isRequesterPc =
+    requesterDepts.includes('PROJECT_COORDINATOR') ||
+    requesterDepts.includes('PROJECT_CORDINATOR') ||
+    requesterRoles.includes('PROJECT_COORDINATOR') ||
+    requesterRoles.includes('PROJECT_CORDINATOR')
+
+  if (isRequesterPc && !isConveyanceAccounts(actor)) {
+    return NextResponse.json(
+      { success: false, error: 'Only Accounts or Admin can review Project Coordinator conveyance requests.' },
+      { status: 403 },
+    )
+  }
 
   // Reviewers cannot approve their own conveyance requests (unless Admin)
   const departments = actor.userDepartments.map((r) => normalizeDepartmentName(r.department.name))
@@ -188,7 +214,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   let pcNote: string | null = null
   if (status === 'APPROVED' && resolvedApprovedAmount < originalAmount) {
     const deducted = Math.round((originalAmount - resolvedApprovedAmount + Number.EPSILON) * 100) / 100
-    const reviewerLabel = isConveyanceAccounts(actor) ? 'Accounts' : 'Verifier'
+    const reviewerLabel = isProjectCoordinator(actor) ? 'PC' : isConveyanceAccounts(actor) ? 'Accounts' : 'Verifier'
     pcNote = `${reviewerLabel} deducted ৳${deducted.toLocaleString('en-BD', { maximumFractionDigits: 2 })} from prepared amount of ৳${originalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}.`
   }
 
