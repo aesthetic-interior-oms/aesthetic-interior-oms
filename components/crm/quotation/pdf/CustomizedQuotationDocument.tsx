@@ -4,6 +4,7 @@
 import { Document, Page, StyleSheet, Text, View, Image, Font } from '@react-pdf/renderer'
 import type { CustomizedQuotationContent, CustomizedQuotationTotals } from '@/lib/customized-quotation-types'
 import { amountInWordsTaka } from '@/lib/number-to-words'
+import { resolveQuotationExpiryIso } from '@/lib/quotation-expiry'
 
 const getBaseUrl = () => {
   if (typeof window !== 'undefined') return window.location.origin
@@ -457,6 +458,7 @@ export function CustomizedQuotationDocument({
       : 'QUOTATION'
 
   const formattedDate = formatDateString(content.quotationDate)
+  const formattedExpiryDate = formatDateString(resolveQuotationExpiryIso(content.quotationDate))
   const clientName = content.clientName || 'Valued Client'
   const clientAddress = content.clientAddress || ''
 
@@ -601,14 +603,20 @@ export function CustomizedQuotationDocument({
               <Text style={styles.headerTitle}>{displayTitle.toUpperCase()}</Text>
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
-              <View style={styles.datePanel}>
-                <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
-                <Text style={styles.metaValue}>{formattedDate}</Text>
+              <View style={[styles.datePanel, { flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }]}>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Prepared Date</Text>
+                  <Text style={styles.metaValue}>{formattedDate}</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Expiry Date</Text>
+                  <Text style={styles.metaValue}>{formattedExpiryDate}</Text>
+                </View>
                 {content.quotationCode ? (
-                  <>
-                    <Text style={[styles.metaLabel, { textAlign: 'right', marginTop: 2 }]}>Code</Text>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.metaLabel, { textAlign: 'right' }]}>Code</Text>
                     <Text style={styles.metaValue}>{content.quotationCode}</Text>
-                  </>
+                  </View>
                 ) : null}
               </View>
             </View>
