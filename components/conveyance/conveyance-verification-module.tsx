@@ -35,6 +35,15 @@ import {
   PaymentLogDialog,
   type PaymentLogItem,
 } from '@/components/conveyance/payment-log-dialog'
+import { ColumnLayoutDialog } from '@/components/conveyance/column-layout-dialog'
+import {
+  ALL_CONVEYANCE_COLUMNS,
+  CONVEYANCE_COLUMNS,
+  EMPTY_COLUMN_LAYOUT_CONFIG,
+  coerceColumnLayoutConfig,
+  type ConveyanceColumnKey,
+  type ConveyanceColumnLayoutConfig,
+} from '@/lib/conveyance-columns'
 import {
   AlertCircle,
   ArrowRight,
@@ -45,6 +54,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Columns3,
   CreditCard,
   Download,
   FileCheck2,
@@ -242,6 +252,7 @@ interface ConveyanceVerificationModuleProps {
   initialStatus?: string
   initialViewMode?: 'cheque' | 'list'
   dateBy?: 'transportation' | 'submitted'
+  defaultColumns?: ConveyanceColumnKey[]
   fullWidth?: boolean
 }
 
@@ -252,6 +263,7 @@ export function ConveyanceVerificationModule({
   initialStatus = 'PENDING',
   initialViewMode = 'cheque',
   dateBy = 'transportation',
+  defaultColumns = ALL_CONVEYANCE_COLUMNS,
   fullWidth = false,
 }: ConveyanceVerificationModuleProps) {
   const [range, setRange] = useState(initialRange)
@@ -279,6 +291,9 @@ export function ConveyanceVerificationModule({
   const [singlePayForm, setSinglePayForm] = useState<PaymentFormState>(INITIAL_PAYMENT_FORM_STATE)
   const [accountsSettingsOpen, setAccountsSettingsOpen] = useState(false)
   const [paymentLogOpen, setPaymentLogOpen] = useState(false)
+  const [columnLayoutOpen, setColumnLayoutOpen] = useState(false)
+  const [visibleColumns, setVisibleColumns] = useState<ConveyanceColumnKey[]>(defaultColumns)
+  const [layoutConfig, setLayoutConfig] = useState<ConveyanceColumnLayoutConfig>(EMPTY_COLUMN_LAYOUT_CONFIG)
 
   const getInlineDraft = (req: ConveyanceRow) =>
     inlineDrafts[req.id] ?? {
@@ -407,6 +422,80 @@ export function ConveyanceVerificationModule({
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    let active = true
+    const applyConfig = (cfg: ConveyanceColumnLayoutConfig) => {
+      setLayoutConfig(cfg)
+      if (cfg.defaultLayoutId) {
+        const matched = cfg.savedLayouts.find((l) => l.id === cfg.defaultLayoutId)
+        if (matched) {
+          setVisibleColumns(matched.columns)
+          return
+        }
+      }
+      if (cfg.defaultColumns && cfg.defaultColumns.length > 0) {
+        setVisibleColumns(cfg.defaultColumns)
+      }
+    }
+
+    try {
+      const cached = localStorage.getItem('conveyance:column-layout')
+      if (cached) {
+        applyConfig(coerceColumnLayoutConfig(JSON.parse(cached)))
+      }
+    } catch {
+      // ignore localStorage read errors
+    }
+
+    void (async () => {
+      try {
+        const res = await fetch('/api/conveyance/column-layout', { cache: 'no-store' })
+        const data = await res.json().catch(() => null)
+        if (!active || !res.ok || !data?.success) return
+        const cfg = coerceColumnLayoutConfig(data.config)
+        applyConfig(cfg)
+        try {
+          localStorage.setItem('conveyance:column-layout', JSON.stringify(cfg))
+        } catch {
+          // ignore localStorage write errors
+        }
+      } catch {
+        // ignore network errors for optional layout preference
+      }
+    })()
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const saveLayoutConfig = useCallback(async (next: ConveyanceColumnLayoutConfig) => {
+    try {
+      const res = await fetch('/api/conveyance/column-layout', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config: next }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Could not save column layout')
+      }
+      const saved = coerceColumnLayoutConfig(data.config)
+      setLayoutConfig(saved)
+      try {
+        localStorage.setItem('conveyance:column-layout', JSON.stringify(saved))
+      } catch {
+        // ignore localStorage write errors
+      }
+      return true
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save column layout')
+      return false
+    }
+  }, [])
+
+  const visibleColumnSet = useMemo(() => new Set(visibleColumns), [visibleColumns])
 
   const openActionDialog = (
     request: ConveyanceRow,
@@ -1406,9 +1495,53 @@ export function ConveyanceVerificationModule({
                   <span className="hidden md:inline">Excel Sheet View · </span>
                   Edit <strong>Approved (৳)</strong> &amp; <strong>Reviewer Note</strong> directly, then click Approve / Reject / Mark Paid
                 </span>
-                <span className="hidden md:inline font-mono">
-                  Keys: <kbd className="rounded border bg-muted px-1">Tab</kbd> next cell · <kbd className="rounded border bg-muted px-1">↑</kbd> <kbd className="rounded border bg-muted px-1">↓</kbd> <kbd className="rounded border bg-muted px-1">Enter</kbd> next row
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {layoutConfig.savedLayouts.length > 0 && (
+                    <select
+                      aria-label="Apply saved column layout"
+                      className="hidden md:inline-block h-7 rounded-md border bg-background px-2 text-[11px] text-foreground"
+                      value={
+                        layoutConfig.savedLayouts.find(
+                          (l) =>
+                            l.columns.length === visibleColumns.length &&
+                            l.columns.every((c, i) => visibleColumns[i] === c),
+                        )?.id ?? ''
+                      }
+                      onChange={(e) => {
+                        const chosen = layoutConfig.savedLayouts.find(
+                          (l) => l.id === e.target.value,
+                        )
+                        if (chosen) {
+                          setVisibleColumns(chosen.columns)
+                          toast.success(`Applied layout "${chosen.name}".`)
+                        }
+                      }}
+                    >
+                      <option value="">Custom / Default</option>
+                      {layoutConfig.savedLayouts.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                          {layoutConfig.defaultLayoutId === l.id ? ' (Default)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setColumnLayoutOpen(true)}
+                    className="hidden md:inline-flex h-7 gap-1.5 px-2.5 text-[11px] text-foreground"
+                  >
+                    <Columns3 className="h-3.5 w-3.5" />
+                    <span>
+                      Columns ({visibleColumns.length}/{CONVEYANCE_COLUMNS.length})
+                    </span>
+                  </Button>
+                  <span className="hidden lg:inline font-mono">
+                    Keys: <kbd className="rounded border bg-muted px-1">Tab</kbd> next cell · <kbd className="rounded border bg-muted px-1">↑</kbd> <kbd className="rounded border bg-muted px-1">↓</kbd> <kbd className="rounded border bg-muted px-1">Enter</kbd> next row
+                  </span>
+                </div>
               </div>
 
               {permissions?.canMarkPaid && selectedEligibleRequests.length > 0 && (
@@ -1814,19 +1947,45 @@ export function ConveyanceVerificationModule({
                         </th>
                       )}
                       <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 w-12 text-center">#</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-28">Status</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-36">Voucher / Submit</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Dates</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Employee</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Project / Client</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Accompanied By</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 min-w-[180px]">Narration / Note</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 text-center w-24">Image</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 text-center w-16">Slips</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-28">Prepared (৳)</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-32 bg-emerald-50/70 dark:bg-emerald-950/30">Approved (৳)</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-48 bg-amber-50/60 dark:bg-amber-950/20">Reviewer Note</th>
-                      <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-44">Action</th>
+                      {visibleColumnSet.has('status') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-28">Status</th>
+                      )}
+                      {visibleColumnSet.has('voucher') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-36">Voucher / Submit</th>
+                      )}
+                      {visibleColumnSet.has('dates') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Dates</th>
+                      )}
+                      {visibleColumnSet.has('employee') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Employee</th>
+                      )}
+                      {visibleColumnSet.has('project') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-44">Project / Client</th>
+                      )}
+                      {visibleColumnSet.has('companions') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-40">Accompanied By</th>
+                      )}
+                      {visibleColumnSet.has('narration') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 min-w-[180px]">Narration / Note</th>
+                      )}
+                      {visibleColumnSet.has('image') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 text-center w-24">Image</th>
+                      )}
+                      {visibleColumnSet.has('slips') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2 text-center w-16">Slips</th>
+                      )}
+                      {visibleColumnSet.has('prepared') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-28">Prepared (৳)</th>
+                      )}
+                      {visibleColumnSet.has('approved') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-32 bg-emerald-50/70 dark:bg-emerald-950/30">Approved (৳)</th>
+                      )}
+                      {visibleColumnSet.has('reviewerNote') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 w-48 bg-amber-50/60 dark:bg-amber-950/20">Reviewer Note</th>
+                      )}
+                      {visibleColumnSet.has('action') && (
+                        <th className="border border-slate-300 dark:border-zinc-700 py-2 px-2.5 text-right w-44">Action</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -1889,288 +2048,314 @@ export function ConveyanceVerificationModule({
                                 </button>
                               </div>
                             </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
-                              {getStampBadge(req.status)}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
-                              <div className="font-mono font-semibold text-foreground text-[11px]">
-                                {req.voucherNo ? `№ ${req.voucherNo}` : `№ CHQ-${req.id.slice(-6).toUpperCase()}`}
-                              </div>
-                              <div className="text-[10px] text-muted-foreground font-mono">
-                                {formatDate(req.createdAt)}
-                              </div>
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
-                              <div className="space-y-0.5 text-[10px] font-mono whitespace-nowrap">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-muted-foreground">Req:</span>
-                                  <span className="text-foreground">{formatDate(req.createdAt)}</span>
+                            {visibleColumnSet.has('status') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                                {getStampBadge(req.status)}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('voucher') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                                <div className="font-mono font-semibold text-foreground text-[11px]">
+                                  {req.voucherNo ? `№ ${req.voucherNo}` : `№ CHQ-${req.id.slice(-6).toUpperCase()}`}
                                 </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-muted-foreground">Appr:</span>
-                                  <span className={req.approvedAt ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-muted-foreground'}>
-                                    {req.approvedAt ? formatDate(req.approvedAt) : '—'}
-                                  </span>
+                                <div className="text-[10px] text-muted-foreground font-mono">
+                                  {formatDate(req.createdAt)}
                                 </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-muted-foreground">Paid:</span>
-                                  <span className={req.paidAt ? 'text-blue-700 dark:text-blue-400 font-medium' : 'text-muted-foreground'}>
-                                    {req.paidAt ? formatDate(req.paidAt) : '—'}
-                                  </span>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
-                              <div className="font-semibold text-foreground leading-tight">
-                                {req.requester.fullName}
-                              </div>
-                              <div className="text-[10px] text-muted-foreground">
-                                {deptName}
-                              </div>
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
-                              <div className="font-medium text-foreground leading-tight">
-                                {req.clientName}
-                              </div>
-                              <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                <User className="h-3 w-3 shrink-0" />
-                                <span className="truncate max-w-[150px]" title={req.clientLocation}>{req.clientLocation}</span>
-                              </div>
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
-                              {req.companions && req.companions.length > 0 ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {req.companions.map((c, idx) => (
-                                    <Badge
-                                      key={`${c.userId ?? 'manual'}-${idx}`}
-                                      variant="secondary"
-                                      className="px-1.5 py-0 text-[10px] font-normal"
-                                    >
-                                      {c.name}
-                                    </Badge>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className="text-muted-foreground/50">—</span>
-                              )}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 max-w-[220px]">
-                              {req.note ? (
-                                <p className="line-clamp-2 text-[11px] text-foreground" title={req.note}>
-                                  {req.note}
-                                </p>
-                              ) : (
-                                <span className="text-muted-foreground/50">—</span>
-                              )}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
-                              {req.imageUrl ? (
-                                <a
-                                  href={req.imageUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex flex-col items-center gap-0.5 text-[10px] text-primary hover:underline"
-                                  title="Open attached image"
-                                >
-                                  <img
-                                    src={req.imageUrl}
-                                    alt="Receipt"
-                                    className="h-8 w-12 rounded border object-cover"
-                                  />
-                                  <span>View</span>
-                                </a>
-                              ) : (
-                                <span className="text-muted-foreground/50">—</span>
-                              )}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
-                              <button
-                                type="button"
-                                onClick={() => toggleRowExpand(req.id)}
-                                className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded hover:bg-muted/80 text-foreground font-semibold inline-flex items-center gap-1"
-                              >
-                                {req.bills.length}
-                              </button>
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2.5 text-right font-mono font-semibold text-foreground tabular-nums">
-                              {money(req.amount)}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 p-0 text-right bg-emerald-50/30 dark:bg-emerald-950/10">
-                              {canEditAmountCell ? (
-                                <div className="flex items-center gap-1 px-1.5">
-                                  <span title="Not approved yet" className="shrink-0 flex items-center">
-                                    <XCircle className="h-3.5 w-3.5 text-rose-500" />
-                                  </span>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={req.amount}
-                                    step="0.01"
-                                    data-excel-row={rowIndex}
-                                    data-excel-col="amount"
-                                    value={draft.approvedAmount}
-                                    disabled={isWorking}
-                                    onChange={(e) =>
-                                      updateInlineDraft(req, { approvedAmount: e.target.value })
-                                    }
-                                    onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'amount')}
-                                    className={`h-9 w-full bg-transparent px-1 text-right font-mono text-xs font-bold tabular-nums outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
-                                      isDeducted ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
-                                    }`}
-                                  />
-                                </div>
-                              ) : (req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
-                                <div className="px-2.5 py-1.5 text-right">
-                                  <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                    {money(req.approvedAmount)}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('dates') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                                <div className="space-y-0.5 text-[10px] font-mono whitespace-nowrap">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-muted-foreground">Req:</span>
+                                    <span className="text-foreground">{formatDate(req.createdAt)}</span>
                                   </div>
-                                  {req.approvedAmount < req.amount && (
-                                    <div className="text-[10px] font-mono text-amber-600 dark:text-amber-400 font-normal">
-                                      -{money(req.amount - req.approvedAmount)}
-                                    </div>
-                                  )}
-                                  {req.approvedByName && (
-                                    <div
-                                      className="text-[10px] text-muted-foreground truncate max-w-[125px] ml-auto"
-                                      title={`Approved by ${req.approvedByName}`}
-                                    >
-                                      by {req.approvedByName}
-                                    </div>
-                                  )}
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-muted-foreground">Appr:</span>
+                                    <span className={req.approvedAt ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-muted-foreground'}>
+                                      {req.approvedAt ? formatDate(req.approvedAt) : '—'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-muted-foreground">Paid:</span>
+                                    <span className={req.paidAt ? 'text-blue-700 dark:text-blue-400 font-medium' : 'text-muted-foreground'}>
+                                      {req.paidAt ? formatDate(req.paidAt) : '—'}
+                                    </span>
+                                  </div>
                                 </div>
-                              ) : (
-                                <div
-                                  className="px-2.5 py-1.5 flex items-center justify-end gap-1 text-rose-500"
-                                  title="Not approved yet"
+                              </td>
+                            )}
+                            {visibleColumnSet.has('employee') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                                <div className="font-semibold text-foreground leading-tight">
+                                  {req.requester.fullName}
+                                </div>
+                                <div className="text-[10px] text-muted-foreground">
+                                  {deptName}
+                                </div>
+                              </td>
+                            )}
+                            {visibleColumnSet.has('project') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                                <div className="font-medium text-foreground leading-tight">
+                                  {req.clientName}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                                  <User className="h-3 w-3 shrink-0" />
+                                  <span className="truncate max-w-[150px]" title={req.clientLocation}>{req.clientLocation}</span>
+                                </div>
+                              </td>
+                            )}
+                            {visibleColumnSet.has('companions') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2">
+                                {req.companions && req.companions.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {req.companions.map((c, idx) => (
+                                      <Badge
+                                        key={`${c.userId ?? 'manual'}-${idx}`}
+                                        variant="secondary"
+                                        className="px-1.5 py-0 text-[10px] font-normal"
+                                      >
+                                        {c.name}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-muted-foreground/50">—</span>
+                                )}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('narration') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 max-w-[220px]">
+                                {req.note ? (
+                                  <p className="line-clamp-2 text-[11px] text-foreground" title={req.note}>
+                                    {req.note}
+                                  </p>
+                                ) : (
+                                  <span className="text-muted-foreground/50">—</span>
+                                )}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('image') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
+                                {req.imageUrl ? (
+                                  <a
+                                    href={req.imageUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex flex-col items-center gap-0.5 text-[10px] text-primary hover:underline"
+                                    title="Open attached image"
+                                  >
+                                    <img
+                                      src={req.imageUrl}
+                                      alt="Receipt"
+                                      className="h-8 w-12 rounded border object-cover"
+                                    />
+                                    <span>View</span>
+                                  </a>
+                                ) : (
+                                  <span className="text-muted-foreground/50">—</span>
+                                )}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('slips') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRowExpand(req.id)}
+                                  className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded hover:bg-muted/80 text-foreground font-semibold inline-flex items-center gap-1"
                                 >
-                                  <XCircle className="h-4 w-4" />
-                                  {req.status === 'REJECTED' && (
-                                    <span className="font-mono text-xs text-muted-foreground">৳0</span>
+                                  {req.bills.length}
+                                </button>
+                              </td>
+                            )}
+                            {visibleColumnSet.has('prepared') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2.5 text-right font-mono font-semibold text-foreground tabular-nums">
+                                {money(req.amount)}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('approved') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 p-0 text-right bg-emerald-50/30 dark:bg-emerald-950/10">
+                                {canEditAmountCell ? (
+                                  <div className="flex items-center gap-1 px-1.5">
+                                    <span title="Not approved yet" className="shrink-0 flex items-center">
+                                      <XCircle className="h-3.5 w-3.5 text-rose-500" />
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={req.amount}
+                                      step="0.01"
+                                      data-excel-row={rowIndex}
+                                      data-excel-col="amount"
+                                      value={draft.approvedAmount}
+                                      disabled={isWorking}
+                                      onChange={(e) =>
+                                        updateInlineDraft(req, { approvedAmount: e.target.value })
+                                      }
+                                      onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'amount')}
+                                      className={`h-9 w-full bg-transparent px-1 text-right font-mono text-xs font-bold tabular-nums outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-emerald-600 ${
+                                        isDeducted ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
+                                      }`}
+                                    />
+                                  </div>
+                                ) : (req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null ? (
+                                  <div className="px-2.5 py-1.5 text-right">
+                                    <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                      {money(req.approvedAmount)}
+                                    </div>
+                                    {req.approvedAmount < req.amount && (
+                                      <div className="text-[10px] font-mono text-amber-600 dark:text-amber-400 font-normal">
+                                        -{money(req.amount - req.approvedAmount)}
+                                      </div>
+                                    )}
+                                    {req.approvedByName && (
+                                      <div
+                                        className="text-[10px] text-muted-foreground truncate max-w-[125px] ml-auto"
+                                        title={`Approved by ${req.approvedByName}`}
+                                      >
+                                        by {req.approvedByName}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div
+                                    className="px-2.5 py-1.5 flex items-center justify-end gap-1 text-rose-500"
+                                    title="Not approved yet"
+                                  >
+                                    <XCircle className="h-4 w-4" />
+                                    {req.status === 'REJECTED' && (
+                                      <span className="font-mono text-xs text-muted-foreground">৳0</span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('reviewerNote') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 p-0 bg-amber-50/20 dark:bg-amber-950/10">
+                                {canEditNoteCell ? (
+                                  <input
+                                    type="text"
+                                    maxLength={500}
+                                    data-excel-row={rowIndex}
+                                    data-excel-col="note"
+                                    value={draft.note}
+                                    disabled={isWorking}
+                                    placeholder="Type remark..."
+                                    onChange={(e) =>
+                                      updateInlineDraft(req, { note: e.target.value })
+                                    }
+                                    onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'note')}
+                                    className="h-9 w-full bg-transparent px-2.5 text-xs outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-blue-600"
+                                  />
+                                ) : (
+                                  <div className="px-2.5 py-1.5 text-[11px] text-muted-foreground truncate max-w-[190px]" title={req.accountsNote ?? ''}>
+                                    {req.accountsNote || '—'}
+                                  </div>
+                                )}
+                              </td>
+                            )}
+                            {visibleColumnSet.has('action') && (
+                              <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-right">
+                                <div className="flex items-center justify-end gap-1">
+                                  {req.status === 'PENDING' && (
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        disabled={isWorking || isOwnRequest}
+                                        onClick={() =>
+                                          void submitVerificationAction(
+                                            req,
+                                            'APPROVED',
+                                            draft.note,
+                                            draft.approvedAmount,
+                                          )
+                                        }
+                                        className="h-7 px-2 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px]"
+                                        title={isOwnRequest ? 'Cannot approve own request' : 'Approve with inline amount & note'}
+                                      >
+                                        {isWorking ? (
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="h-3 w-3" />
+                                        )}
+                                        <span>Approve</span>
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isWorking || isOwnRequest}
+                                        onClick={() =>
+                                          void submitVerificationAction(
+                                            req,
+                                            'REJECTED',
+                                            draft.note,
+                                            draft.approvedAmount,
+                                          )
+                                        }
+                                        className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                                        title={isOwnRequest ? 'Cannot reject own request' : 'Reject with inline note'}
+                                      >
+                                        <XCircle className="h-3 w-3" />
+                                        <span>Reject</span>
+                                      </Button>
+                                    </>
                                   )}
-                                </div>
-                              )}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 p-0 bg-amber-50/20 dark:bg-amber-950/10">
-                              {canEditNoteCell ? (
-                                <input
-                                  type="text"
-                                  maxLength={500}
-                                  data-excel-row={rowIndex}
-                                  data-excel-col="note"
-                                  value={draft.note}
-                                  disabled={isWorking}
-                                  placeholder="Type remark..."
-                                  onChange={(e) =>
-                                    updateInlineDraft(req, { note: e.target.value })
-                                  }
-                                  onKeyDown={(e) => handleExcelKeyDown(e, rowIndex, 'note')}
-                                  className="h-9 w-full bg-transparent px-2.5 text-xs outline-none focus:bg-white dark:focus:bg-zinc-900 focus:ring-2 focus:ring-inset focus:ring-blue-600"
-                                />
-                              ) : (
-                                <div className="px-2.5 py-1.5 text-[11px] text-muted-foreground truncate max-w-[190px]" title={req.accountsNote ?? ''}>
-                                  {req.accountsNote || '—'}
-                                </div>
-                              )}
-                            </td>
-                            <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-right">
-                              <div className="flex items-center justify-end gap-1">
-                                {req.status === 'PENDING' && (
-                                  <>
+
+                                  {req.status === 'APPROVED' && permissions?.canMarkPaid && (
                                     <Button
                                       size="sm"
-                                      disabled={isWorking || isOwnRequest}
-                                      onClick={() =>
-                                        void submitVerificationAction(
-                                          req,
-                                          'APPROVED',
-                                          draft.note,
-                                          draft.approvedAmount,
-                                        )
-                                      }
-                                      className="h-7 px-2 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px]"
-                                      title={isOwnRequest ? 'Cannot approve own request' : 'Approve with inline amount & note'}
+                                      disabled={isWorking}
+                                      onClick={() => openActionDialog(req, 'PAID', draft.note)}
+                                      className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                                     >
                                       {isWorking ? (
                                         <Loader2 className="h-3 w-3 animate-spin" />
                                       ) : (
-                                        <CheckCircle2 className="h-3 w-3" />
+                                        <Wallet className="h-3 w-3" />
                                       )}
-                                      <span>Approve</span>
+                                      <span>Mark Paid</span>
                                     </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={isWorking || isOwnRequest}
-                                      onClick={() =>
-                                        void submitVerificationAction(
-                                          req,
-                                          'REJECTED',
-                                          draft.note,
-                                          draft.approvedAmount,
-                                        )
-                                      }
-                                      className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
-                                      title={isOwnRequest ? 'Cannot reject own request' : 'Reject with inline note'}
-                                    >
-                                      <XCircle className="h-3 w-3" />
-                                      <span>Reject</span>
-                                    </Button>
-                                  </>
-                                )}
+                                  )}
 
-                                {req.status === 'APPROVED' && permissions?.canMarkPaid && (
-                                  <Button
-                                    size="sm"
-                                    disabled={isWorking}
-                                    onClick={() => openActionDialog(req, 'PAID', draft.note)}
-                                    className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                                  >
-                                    {isWorking ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
-                                    ) : (
-                                      <Wallet className="h-3 w-3" />
-                                    )}
-                                    <span>Mark Paid</span>
-                                  </Button>
-                                )}
-
-                                {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
-                                  <span className="text-[11px] text-blue-600 dark:text-blue-400 font-mono">
-                                    Awaiting Payment
-                                  </span>
-                                )}
-
-                                {req.status === 'PAID' && (
-                                  <div className="flex flex-col items-end gap-0.5">
-                                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
-                                      <CheckCircle2 className="h-3 w-3" />
-                                      Disbursed
+                                  {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
+                                    <span className="text-[11px] text-blue-600 dark:text-blue-400 font-mono">
+                                      Awaiting Payment
                                     </span>
-                                    {req.paymentDetails && (
-                                      <span
-                                        className="text-[10px] font-mono text-muted-foreground max-w-[150px] truncate"
-                                        title={formatPaymentMethodLabel(req.paymentDetails)}
-                                      >
-                                        {formatPaymentMethodLabel(req.paymentDetails)}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
+                                  )}
 
-                                {req.status === 'REJECTED' && (
-                                  <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold font-mono flex items-center gap-1">
-                                    <XCircle className="h-3 w-3" />
-                                    Rejected
-                                  </span>
-                                )}
-                              </div>
-                            </td>
+                                  {req.status === 'PAID' && (
+                                    <div className="flex flex-col items-end gap-0.5">
+                                      <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono flex items-center gap-1">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        Disbursed
+                                      </span>
+                                      {req.paymentDetails && (
+                                        <span
+                                          className="text-[10px] font-mono text-muted-foreground max-w-[150px] truncate"
+                                          title={formatPaymentMethodLabel(req.paymentDetails)}
+                                        >
+                                          {formatPaymentMethodLabel(req.paymentDetails)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {req.status === 'REJECTED' && (
+                                    <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold font-mono flex items-center gap-1">
+                                      <XCircle className="h-3 w-3" />
+                                      Rejected
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            )}
                           </tr>
 
                           {/* Expandable Breakdown Drawer */}
                           {isExpanded ? (
                             <tr className="bg-muted/15">
-                              <td colSpan={permissions?.canMarkPaid ? 15 : 14} className="border border-slate-300 dark:border-zinc-700 p-3 sm:px-6">
+                              <td colSpan={(permissions?.canMarkPaid ? 1 : 0) + 1 + visibleColumns.length} className="border border-slate-300 dark:border-zinc-700 p-3 sm:px-6">
                               <div className="rounded-lg border bg-background/80 p-3 space-y-2 shadow-inner">
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold text-muted-foreground border-b pb-1.5">
                                   <span>Itemized Transit Details for Voucher № {req.voucherNo ?? req.id.slice(0, 8)}</span>
@@ -2771,6 +2956,16 @@ export function ConveyanceVerificationModule({
           )}
         formatDate={(v) => (v ? formatDate(v) : '—')}
         formatMoney={money}
+      />
+
+      <ColumnLayoutDialog
+        open={columnLayoutOpen}
+        onOpenChange={setColumnLayoutOpen}
+        visibleColumns={visibleColumns}
+        onChangeVisibleColumns={setVisibleColumns}
+        softwareDefaultColumns={defaultColumns}
+        layoutConfig={layoutConfig}
+        onSaveLayoutConfig={saveLayoutConfig}
       />
     </div>
   )

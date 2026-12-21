@@ -1,4 +1,5 @@
 import { ConveyanceVerificationModule } from '@/components/conveyance/conveyance-verification-module'
+import { ACCOUNTS_DEFAULT_COLUMNS } from '@/lib/conveyance-columns'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -13,6 +14,7 @@ export default function AccountsConveyancePage() {
         initialStatus="ALL"
         initialViewMode="list"
         dateBy="submitted"
+        defaultColumns={ACCOUNTS_DEFAULT_COLUMNS}
         fullWidth
       />
     </div>
