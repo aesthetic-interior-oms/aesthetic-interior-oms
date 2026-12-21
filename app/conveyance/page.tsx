@@ -25,7 +25,8 @@ import {
   Receipt,
   Banknote,
   Ban,
-  Scissors
+  Scissors,
+  FilePenLine
 } from 'lucide-react'
 import { uploadDirectGCSFile } from '@/lib/client-gcs-upload'
 import {
@@ -99,6 +100,23 @@ export default function ConveyancePage() {
   const [members, setMembers] = useState<ConveyanceMemberOption[]>([])
   const [bills, setBills] = useState<BillDraft[]>([blankBill()])
   const [isFormOpen, setIsFormOpen] = useState(false)
+  const [editingRequest, setEditingRequest] = useState<RequestRow | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+
+  const resetFormFields = () => {
+    setEditingRequest(null)
+    setClientName('')
+    setClientLocation('')
+    setNote('')
+    setCompanions([])
+    if (imagePreview && imagePreview !== imageUrl) {
+      URL.revokeObjectURL(imagePreview)
+    }
+    setImagePreview('')
+    setImageUrl('')
+    setBills([blankBill()])
+    setAmountInWords('')
+  }
 
   const openForm = () => {
     setIsFormOpen(true)
@@ -107,10 +125,38 @@ export default function ConveyancePage() {
     }, 50)
   }
 
+  const startEditOrCorrection = (row: RequestRow) => {
+    setEditingRequest(row)
+    setClientName(row.clientName)
+    setClientLocation(row.clientLocation)
+    setNote(row.note ?? '')
+    setCompanions(row.companions ?? [])
+    if (imagePreview && imagePreview !== imageUrl) {
+      URL.revokeObjectURL(imagePreview)
+    }
+    setImageUrl(row.imageUrl ?? '')
+    setImagePreview(row.imageUrl ?? '')
+    setBills(
+      row.bills.length > 0
+        ? row.bills.map((bill) => ({
+            date: bill.date.slice(0, 10),
+            from: bill.from,
+            to: bill.to,
+            mode: bill.mode,
+            purpose: bill.purpose,
+            amount: String(bill.amount),
+          }))
+        : [blankBill()],
+    )
+    openForm()
+  }
+
   const toggleForm = () => {
     setIsFormOpen((prev) => {
       const next = !prev
-      if (next) {
+      if (!next) {
+        resetFormFields()
+      } else {
         setTimeout(() => {
           document.getElementById('new-conveyance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }, 50)
@@ -121,6 +167,7 @@ export default function ConveyancePage() {
 
   const closeForm = () => {
     setIsFormOpen(false)
+    resetFormFields()
   }
 
   const handleImageSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -259,27 +306,51 @@ export default function ConveyancePage() {
         companions,
         bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) }))
       }
-      const response = await fetch('/api/conveyance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      })
+      const isEditing = Boolean(editingRequest)
+      const isCorrection = editingRequest?.status === 'REJECTED'
+      const response = await fetch(
+        isEditing ? `/api/conveyance/${editingRequest!.id}` : '/api/conveyance',
+        {
+          method: isEditing ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        },
+      )
       const data = await response.json()
       if (!response.ok || !data.success) throw new Error(data.error || 'Could not submit request')
-      toast.success('Conveyance cheque request submitted successfully')
-      setClientName('')
-      setClientLocation('')
-      setNote('')
-      setCompanions([])
-      removeImage()
-      setBills([blankBill()])
-      setAmountInWords('')
+      toast.success(
+        isCorrection
+          ? 'Correction submitted for re-review'
+          : isEditing
+            ? 'Conveyance cheque updated successfully'
+            : 'Conveyance cheque request submitted successfully',
+      )
+      resetFormFields()
       setIsFormOpen(false)
       await load()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not submit request')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const deleteRequest = async (row: RequestRow) => {
+    if (!window.confirm(`Delete conveyance request for ${row.clientName}? This cannot be undone.`)) return
+    setDeletingId(row.id)
+    try {
+      const response = await fetch(`/api/conveyance/${row.id}`, { method: 'DELETE' })
+      const data = await response.json()
+      if (!response.ok || !data.success) throw new Error(data.error || 'Could not delete request')
+      toast.success('Conveyance request deleted')
+      if (editingRequest?.id === row.id) {
+        closeForm()
+      }
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not delete request')
+    } finally {
+      setDeletingId(null)
     }
   }
 
@@ -875,11 +946,21 @@ export default function ConveyancePage() {
                     >
                       {saving ? (
                         <>
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Issuing Cheque...
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />{' '}
+                          {editingRequest?.status === 'REJECTED'
+                            ? 'Submitting Correction...'
+                            : editingRequest
+                              ? 'Updating Cheque...'
+                              : 'Issuing Cheque...'}
                         </>
                       ) : (
                         <>
-                          <Wallet className="mr-2 h-4 w-4" /> Sign & Issue Cheque
+                          <Wallet className="mr-2 h-4 w-4" />{' '}
+                          {editingRequest?.status === 'REJECTED'
+                            ? 'Submit Correction'
+                            : editingRequest
+                              ? 'Update Conveyance'
+                              : 'Sign & Issue Cheque'}
                         </>
                       )}
                     </Button>
@@ -1326,10 +1407,50 @@ export default function ConveyancePage() {
                     </div>
                   </div>
 
-                  {/* Cheque Footnote */}
-                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 dark:text-zinc-500 pt-2 border-t border-dashed border-slate-200 dark:border-zinc-800">
+                  {/* Cheque Footnote & Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 dark:text-zinc-500 pt-2 border-t border-dashed border-slate-200 dark:border-zinc-800">
                     <span>VERIFIED EXPENSE VOUCHER</span>
-                    <span className="tracking-widest">⑈ {row.id.slice(0, 8)} ⑈</span>
+                    <div className="flex items-center gap-2">
+                      {(row.status === 'PENDING' || row.status === 'REJECTED') && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => startEditOrCorrection(row)}
+                            disabled={deletingId === row.id}
+                            className="h-7 px-2.5 text-[11px] font-sans font-semibold border-slate-300 dark:border-zinc-700"
+                          >
+                            {row.status === 'REJECTED' ? (
+                              <>
+                                <RotateCcw className="mr-1 h-3 w-3 text-amber-600" /> Correction
+                              </>
+                            ) : (
+                              <>
+                                <FilePenLine className="mr-1 h-3 w-3 text-blue-600" /> Edit
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void deleteRequest(row)}
+                            disabled={deletingId === row.id}
+                            className="h-7 px-2.5 text-[11px] font-sans font-semibold border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                          >
+                            {deletingId === row.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <>
+                                <Trash2 className="mr-1 h-3 w-3" /> Delete
+                              </>
+                            )}
+                          </Button>
+                        </>
+                      )}
+                      <span className="tracking-widest">⑈ {row.id.slice(0, 8)} ⑈</span>
+                    </div>
                   </div>
                 </div>
               </div>

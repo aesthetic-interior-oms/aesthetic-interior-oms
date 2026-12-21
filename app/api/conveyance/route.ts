@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
     include: {
       requester: { select: { id: true, fullName: true, email: true, userDepartments: { select: { department: { select: { name: true } } } } } },
       reviewedBy: { select: { fullName: true } },
-      bills: { where: billWhere, orderBy: { date: 'desc' } },
+      bills: { orderBy: { date: 'desc' } },
       companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
     },
     orderBy: { createdAt: 'desc' },
@@ -155,6 +155,8 @@ export async function GET(request: NextRequest) {
   const billRows = requests.flatMap((row) => row.bills.map((bill) => ({
     ...bill,
     requestId: row.id,
+    requestAmount: row.amount,
+    requestApprovedAmount: row.approvedAmount,
     clientName: row.clientName,
     clientLocation: row.clientLocation,
     note: row.note,
@@ -175,12 +177,17 @@ export async function GET(request: NextRequest) {
   const userTotalsMap = new Map<string, { userId: string; name: string; count: number; requestCount: Set<string>; amount: number; approvedAmount: number; paidAmount: number }>()
   const dateGroupsMap = new Map<string, { date: string; count: number; requestIds: Set<string>; amount: number; approvedAmount: number; paidAmount: number; bills: typeof billRows }>()
   for (const bill of billRows) {
+    const effectiveApproved = bill.requestApprovedAmount ?? bill.requestAmount
+    const ratio = bill.requestAmount > 0 ? effectiveApproved / bill.requestAmount : 1
+    const billApproved = bill.status === 'APPROVED' || bill.status === 'PAID' ? bill.amount * ratio : 0
+    const billPaid = bill.status === 'PAID' ? bill.amount * ratio : 0
+
     const total = userTotalsMap.get(bill.requester.id) ?? { userId: bill.requester.id, name: bill.requester.fullName, count: 0, requestCount: new Set<string>(), amount: 0, approvedAmount: 0, paidAmount: 0 }
     total.count += 1
     total.requestCount.add(bill.requestId)
     total.amount += bill.amount
-    if (bill.status === 'APPROVED' || bill.status === 'PAID') total.approvedAmount += bill.amount
-    if (bill.status === 'PAID') total.paidAmount += bill.amount
+    total.approvedAmount += billApproved
+    total.paidAmount += billPaid
     userTotalsMap.set(bill.requester.id, total)
 
     const day = (dateBy === 'transportation' ? bill.date : bill.submittedAt).toISOString().slice(0, 10)
@@ -188,8 +195,8 @@ export async function GET(request: NextRequest) {
     group.count += 1
     group.requestIds.add(bill.requestId)
     group.amount += bill.amount
-    if (bill.status === 'APPROVED' || bill.status === 'PAID') group.approvedAmount += bill.amount
-    if (bill.status === 'PAID') group.paidAmount += bill.amount
+    group.approvedAmount += billApproved
+    group.paidAmount += billPaid
     group.bills.push(bill)
     dateGroupsMap.set(day, group)
   }
@@ -203,9 +210,9 @@ export async function GET(request: NextRequest) {
   const totals = {
     count: requests.length,
     billCount: billRows.length,
-    amount: roundMoney(billRows.reduce((sum, bill) => sum + bill.amount, 0)),
-    approvedAmount: roundMoney(billRows.reduce((sum, bill) => sum + (bill.status === 'APPROVED' || bill.status === 'PAID' ? bill.amount : 0), 0)),
-    paidAmount: roundMoney(billRows.reduce((sum, bill) => sum + (bill.status === 'PAID' ? bill.amount : 0), 0)),
+    amount: roundMoney(requests.reduce((sum, r) => sum + r.amount, 0)),
+    approvedAmount: roundMoney(requests.reduce((sum, r) => sum + (r.status === 'APPROVED' || r.status === 'PAID' ? (r.approvedAmount ?? r.amount) : 0), 0)),
+    paidAmount: roundMoney(requests.reduce((sum, r) => sum + (r.status === 'PAID' ? (r.approvedAmount ?? r.amount) : 0), 0)),
   }
 
     const statusGroup =
@@ -257,7 +264,7 @@ export async function GET(request: NextRequest) {
     statusCounts,
     paymentAccounts,
     permissions: {
-      canApprove: true,
+      canApprove: canVerifyConveyance(actor),
       canMarkPaid: isConveyanceAccounts(actor),
       isAccounts: isConveyanceAccounts(actor),
       isPc: isProjectCoordinator(actor),

@@ -2,12 +2,15 @@ export const CONVEYANCE_MODES = [
   { value: 'WALKING', label: 'Walking' },
   { value: 'RICKSHAW', label: 'Rickshaw' },
   { value: 'CNG', label: 'CNG / Auto-rickshaw' },
+  { value: 'LEGUNA', label: 'Leguna' },
   { value: 'BUS', label: 'Bus' },
+  { value: 'METRO', label: 'Metro' },
   { value: 'TRAIN', label: 'Train' },
   { value: 'RIDE_SHARE', label: 'Ride share' },
   { value: 'TAXI', label: 'Taxi' },
   { value: 'CAR', label: 'Car' },
   { value: 'MOTORCYCLE', label: 'Motorcycle' },
+  { value: 'BOAT', label: 'Boat' },
   { value: 'LAUNCH', label: 'Launch' },
   { value: 'FERRY', label: 'Ferry' },
   { value: 'OTHER', label: 'Other' },
@@ -61,7 +64,6 @@ export function parseConveyanceCompanions(input: unknown): ConveyanceCompanionIn
 
 export function parseConveyanceBills(input: unknown): { bills: ConveyanceBillInput[]; total: number } | null {
   if (!Array.isArray(input) || input.length < 1 || input.length > 100) return null
-  const modeValues = new Set<string>(CONVEYANCE_MODES.map((mode) => mode.value))
   const bills: ConveyanceBillInput[] = []
   let totalCents = 0
   for (const value of input) {
@@ -70,13 +72,13 @@ export function parseConveyanceBills(input: unknown): { bills: ConveyanceBillInp
     const date = typeof row.date === 'string' ? row.date : ''
     const from = typeof row.from === 'string' ? row.from.trim() : ''
     const to = typeof row.to === 'string' ? row.to.trim() : ''
-    const mode = typeof row.mode === 'string' ? row.mode : ''
+    const mode = typeof row.mode === 'string' ? row.mode.trim() : ''
     const purpose = typeof row.purpose === 'string' ? row.purpose.trim() : ''
     const amount = typeof row.amount === 'number' ? row.amount : Number(row.amount)
     const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : null
     if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return null
     if (!from || from.length > 250 || !to || to.length > 250 || !purpose || purpose.length > 500) return null
-    if (!modeValues.has(mode) || !Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null
+    if (!mode || mode.length > 100 || !Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null
     const cents = Math.round((amount + Number.EPSILON) * 100)
     if (Math.abs(cents / 100 - amount) > 0.000001) return null
     totalCents += cents

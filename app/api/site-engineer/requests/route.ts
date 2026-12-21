@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { LeadSiteWorkRequestStatus, NotificationType } from '@/generated/prisma/client'
+import { sendPushToUser } from '@/lib/fcm-service'
 
 export const dynamic = 'force-dynamic'
 
@@ -215,16 +216,30 @@ export async function POST(request: NextRequest) {
       })
 
       if (pcUsers.length > 0) {
+        const pushTitle = 'New Site Work Request'
+        const pushBody = `${siteWorkRequest.requestedBy.fullName} requested to start site work for ${lead.name}.`
+
         await prisma.notification.createMany({
           data: pcUsers.map((pc) => ({
             userId: pc.id,
             leadId,
             type: NotificationType.LEAD_ASSIGNED_TO_YOU,
-            title: 'New Site Work Request',
-            message: `${siteWorkRequest.requestedBy.fullName} requested to start site work for ${lead.name}.`,
+            title: pushTitle,
+            message: pushBody,
             scheduledFor: new Date(),
           })),
         })
+
+        await Promise.allSettled(
+          pcUsers.map((pc) =>
+            sendPushToUser(pc.id, pushTitle, pushBody, {
+              type: 'SITE_WORK_REQUEST',
+              leadId,
+              leadName: lead.name,
+              requestId: siteWorkRequest.id,
+            }),
+          ),
+        )
       }
     } catch (notifErr) {
       console.error('Failed to notify Project Coordinators:', notifErr)

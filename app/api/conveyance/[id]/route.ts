@@ -37,9 +37,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
     }
 
-    if (!canManageHistory && current.status !== 'PENDING') {
+    if (!canManageHistory && current.status !== 'PENDING' && current.status !== 'REJECTED') {
       return NextResponse.json(
-        { success: false, error: 'Approved, paid, or reviewed conveyance requests cannot be edited.' },
+        { success: false, error: 'Approved or paid conveyance requests cannot be edited.' },
         { status: 409 },
       )
     }
@@ -65,6 +65,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       return NextResponse.json({ success: false, error: 'One or more selected accompanying members are invalid or inactive.' }, { status: 400 })
     }
 
+    const isResubmittingRejected = isOwner && current.status === 'REJECTED'
     const beforeData = JSON.parse(JSON.stringify(current))
     const updated = await prisma.$transaction(async (tx) => {
       const row = await tx.conveyanceRequest.update({
@@ -75,7 +76,19 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
           note: note || null,
           imageUrl,
           amount: parsed.total,
-          ...(current.approvedAmount == null ? {} : { approvedAmount: Math.min(current.approvedAmount, parsed.total) }),
+          ...(isResubmittingRejected
+            ? {
+                status: 'PENDING',
+                approvedAmount: null,
+                reviewedById: null,
+                reviewedAt: null,
+                accountsNote: null,
+                pcNote: null,
+                voucherNo: null,
+              }
+            : current.approvedAmount == null
+              ? {}
+              : { approvedAmount: Math.min(current.approvedAmount, parsed.total) }),
           bills: {
             deleteMany: {},
             create: parsed.bills.map((bill) => ({
@@ -104,7 +117,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       await tx.conveyanceAuditLog.create({ data: {
         requestId: id,
         actorId: actor.id,
-        action: 'EDITED',
+        action: isResubmittingRejected ? 'CORRECTED' : 'EDITED',
         beforeData,
         afterData: JSON.parse(JSON.stringify(row)),
       } })
@@ -175,7 +188,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   let pcNote: string | null = null
   if (status === 'APPROVED' && resolvedApprovedAmount < originalAmount) {
     const deducted = Math.round((originalAmount - resolvedApprovedAmount + Number.EPSILON) * 100) / 100
-    const reviewerLabel = isProjectCoordinator(actor) ? 'PC' : isConveyanceAccounts(actor) ? 'Accounts' : 'Verifier'
+    const reviewerLabel = isConveyanceAccounts(actor) ? 'Accounts' : 'Verifier'
     pcNote = `${reviewerLabel} deducted ৳${deducted.toLocaleString('en-BD', { maximumFractionDigits: 2 })} from prepared amount of ৳${originalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}.`
   }
 
@@ -286,9 +299,9 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
   }
 
-  if (!canManageHistory && current.status !== 'PENDING') {
+  if (!canManageHistory && current.status !== 'PENDING' && current.status !== 'REJECTED') {
     return NextResponse.json(
-      { success: false, error: 'Approved, paid, or reviewed conveyance requests cannot be deleted.' },
+      { success: false, error: 'Approved or paid conveyance requests cannot be deleted.' },
       { status: 409 },
     )
   }

@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
+import { sendPushToUser } from '@/lib/fcm-service'
 import {
   LeadAssignmentDepartment,
   NotificationType,
@@ -303,16 +304,30 @@ export async function createCompletionRequest(params: {
     if (targetPcIds.length > 0) {
       const countLabel =
         uniqueLineIds.length === 1 ? '1 work item' : `${uniqueLineIds.length} work items`
+      const pushTitle = 'Item Completion Approval Request'
+      const pushMessage = `${userFullName} requested completion approval for ${countLabel} on ${lead.name}.`
+
       await prisma.notification.createMany({
         data: targetPcIds.map((pcId) => ({
           userId: pcId,
           leadId,
           type: NotificationType.LEAD_ASSIGNED_TO_YOU,
-          title: 'Item Completion Approval Request',
-          message: `${userFullName} requested completion approval for ${countLabel} on ${lead.name}.`,
+          title: pushTitle,
+          message: pushMessage,
           scheduledFor: new Date(),
         })),
       })
+
+      await Promise.allSettled(
+        targetPcIds.map((pcId) =>
+          sendPushToUser(pcId, pushTitle, pushMessage, {
+            type: 'COMPLETION_APPROVAL_REQUEST',
+            leadId,
+            leadName: lead.name,
+            requestId: created.id,
+          }),
+        ),
+      )
     }
   } catch (notifErr) {
     console.error('[SiteCompletionService] Failed to notify Project Coordinators:', notifErr)

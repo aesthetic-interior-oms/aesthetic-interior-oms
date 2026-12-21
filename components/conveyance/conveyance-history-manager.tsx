@@ -170,7 +170,7 @@ export function ConveyanceHistoryManager() {
                   <td className="p-3">{request.voucherNo ?? '—'}</td>
                   <td className="p-3"><Badge className={statusColor[request.status] ?? ''} variant="outline">{request.status}</Badge></td>
                   <td className="p-3 text-right font-semibold">{money(request.amount)}</td>
-                  <td className="p-3"><div className="flex justify-end gap-2"><Button size="sm" variant="outline" disabled={working} onClick={() => openEdit(request)}><FilePenLine className="mr-1.5 h-3.5 w-3.5" /> Edit</Button><Button size="sm" variant="outline" className="text-destructive hover:text-destructive" disabled={working} onClick={() => void deleteRequest(request)}><Trash2 className="mr-1.5 h-3.5 w-3.5" /> Delete</Button></div></td>
+                  <td className="p-3"><div className="flex justify-end gap-2"><Button size="sm" variant="outline" disabled={working} onClick={() => openEdit(request)}><FilePenLine className="mr-1.5 h-3.5 w-3.5" /> {request.status === 'REJECTED' ? 'Correction' : 'Edit'}</Button><Button size="sm" variant="outline" className="text-destructive hover:text-destructive" disabled={working} onClick={() => void deleteRequest(request)}><Trash2 className="mr-1.5 h-3.5 w-3.5" /> Delete</Button></div></td>
                 </tr>)}</tbody>
               </table></div>}
           </CardContent>
@@ -187,7 +187,7 @@ export function ConveyanceHistoryManager() {
 
       <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open && !working) setEditing(null) }}>
         <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
-          <DialogHeader><DialogTitle>Edit conveyance request</DialogTitle><DialogDescription>Record status will stay {editing?.status}. The original and updated values will be added to the change log.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{editing?.status === 'REJECTED' ? 'Correct conveyance request' : 'Edit conveyance request'}</DialogTitle><DialogDescription>Record status will stay {editing?.status}. The original and updated values will be added to the change log.</DialogDescription></DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm">Project / client name<Input value={clientName} onChange={(event) => setClientName(event.target.value)} /></label>
             <label className="space-y-1 text-sm">Client location<Input value={clientLocation} onChange={(event) => setClientLocation(event.target.value)} /></label>
