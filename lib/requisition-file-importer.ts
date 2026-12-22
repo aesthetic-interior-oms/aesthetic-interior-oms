@@ -126,7 +126,7 @@ function parseBoardDescription(desc: string): {
   const clean = cleanStr(desc)
   const thkMatch = clean.match(/^(\d+(?:\.\d+)?\s*mm)\b/i)
   const thickness = thkMatch ? thkMatch[1].replace(/\s+/g, '').toLowerCase() : ''
-  let remainder = thkMatch ? clean.slice(thkMatch[0].length).trim() : clean
+  const remainder = thkMatch ? clean.slice(thkMatch[0].length).trim() : clean
 
   // PVC Board
   if (/\bpvc\b/i.test(remainder)) {
