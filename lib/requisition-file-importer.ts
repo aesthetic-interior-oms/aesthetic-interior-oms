@@ -757,6 +757,9 @@ export async function parseRequisitionPdfBuffer(
   buffer: Buffer,
   fileTypeHint: RequisitionImportFileType = 'AUTO',
 ): Promise<ParsedRequisitionResult> {
+  // @ts-expect-error pdfjs-dist worker module has no type declarations
+  const pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs')
+  ;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker
   const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(buffer),

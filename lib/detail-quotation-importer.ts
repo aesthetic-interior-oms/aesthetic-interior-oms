@@ -679,6 +679,9 @@ function isRepeatingPdfChrome(line: string): boolean {
 }
 
 export async function parseDetailPdfBuffer(buffer: Buffer): Promise<ParsedDetailQuotationResult> {
+  // @ts-expect-error pdfjs-dist worker module has no type declarations
+  const pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs')
+  ;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker
   const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(buffer),
