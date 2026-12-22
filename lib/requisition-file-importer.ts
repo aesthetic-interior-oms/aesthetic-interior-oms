@@ -315,6 +315,14 @@ function classifyRow(
     else if (/pu\s*stone/i.test(grp)) materialName = 'PU Stone'
     else if (/t\s*bit|t-bit/i.test(`${grp} ${desc}`)) materialName = 'T-Bit Profile'
 
+    const isTBit = materialName === 'T-Bit Profile'
+    const remainingAfterThk = thkMatch ? desc.replace(thkMatch[0], '').replace(/\s+/g, ' ').trim() : desc
+    const accentMatch = /((?:rose\s*)?gold|black|silver|bronze|champagne)(?:\s*t[-\s]*bit)?/i.exec(remainingAfterThk)
+    const accentFinish = isTBit
+      ? (accentMatch ? accentMatch[0].trim() : remainingAfterThk)
+      : (accentMatch ? accentMatch[0].trim() : '')
+    const codeVariant = isTBit ? '' : desc
+
     return {
       srNo,
       productGroup: rawGroup || 'Decorative Panel',
@@ -337,11 +345,11 @@ function classifyRow(
         remarks: remark,
         variantAttributes: {
           wpSubType: 'LOUVERS_PROFILES',
-          decorativeType: 'READYMADE',
+          decorativeType: isTBit ? 'CUSTOMIZE' : 'READYMADE',
           material: materialName,
           thickness,
-          codeVariant: desc,
-          accentFinish: /rose\s*gold|gold|black|silver|bronze/i.exec(desc)?.[0] || '',
+          codeVariant,
+          accentFinish,
         },
       },
     }
@@ -378,13 +386,14 @@ function classifyRow(
     }
   }
 
-  // ── 4. NAILS & PINS ──
-  const isNailPin = /\b(nail|tarkata|pin|anchor|royal\s*bolt)\b/i.test(descLower)
+  // ── 4. NAILS & PINS (only if explicitly in a Nails/Pins group, otherwise Hardware goes to Hardware/Screw) ──
+  const isExplicitNailGroup = /\b(nail|pin|anchor)\b/i.test(grp)
+  const isNailPin = isExplicitNailGroup || (!/\bhardware\b/i.test(grp) && /\b(nail|tarkata|pin|anchor|royal\s*bolt)\b/i.test(descLower))
   if (isNailPin) {
     const lenMatch = desc.match(/(\d+(?:\.\d+)?\s*(?:"|inch|in|mm)?)/i)
     return {
       srNo,
-      productGroup: rawGroup || 'Hardware',
+      productGroup: rawGroup || 'Nails & Pins',
       description: desc,
       qty,
       unit,
@@ -413,7 +422,7 @@ function classifyRow(
 
   // ── 5. HARDWARE / SCREWS / TAPES / POLY ──
   const isHardware =
-    /\b(hardware|screw|hinge|channel|handle|lock|knob|poli|poly|maskin|masking|tape|bit)\b/i.test(`${grp} ${desc}`)
+    /\b(hardware|screw|nail|tarkata|pin|hinge|channel|handle|lock|knob|poli|poly|maskin|masking|tape|bit)\b/i.test(`${grp} ${desc}`)
 
   if (isHardware) {
     if (fileTypeHint === 'CABINETS_CLOSETS') {
