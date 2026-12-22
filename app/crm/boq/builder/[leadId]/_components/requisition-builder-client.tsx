@@ -36,6 +36,8 @@ import {
   X,
   Truck,
   Lock,
+  Upload,
+  FileSpreadsheet,
 } from 'lucide-react'
 import { saveMaterialRequisition, createBoqAmendment, pushPartialRequisition, RequisitionItemInput } from '@/lib/boq-service'
 import { DEFAULT_CABINET_CATALOG, getCabinetThicknessOptions } from '@/lib/boq-cabinet-catalog'
@@ -44,7 +46,9 @@ import {
   UI_SECTION_CATEGORIES,
   type UiSectionCategory,
 } from '@/lib/boq-product-category-map'
-import { RequisitionPdfExportModal } from './requisition-pdf-modal'
+import { RequisitionPdfExportModal, formatMaterialItem } from './requisition-pdf-modal'
+import { ImportRequisitionModal } from './import-requisition-modal'
+import type { ParsedRequisitionResult } from '@/lib/requisition-file-importer'
 import { toast } from '@/components/ui/sonner'
 import type { BoqCopiedRowPayload } from './helpers/boq-clipboard-helper'
 import {
@@ -764,9 +768,10 @@ export function RequisitionBuilderClient({
   })
   const [slideDirection, setSlideDirection] = useState<'left' | 'right'>('right')
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
-  const [viewModePreference, setViewModePreference] = useState<'SLIDE' | 'ALL'>('SLIDE')
+  const [viewModePreference, setViewModePreference] = useState<'SLIDE' | 'ALL' | 'TOTAL'>('SLIDE')
   const [isAddSectionModalOpen, setIsAddSectionModalOpen] = useState(false)
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false)
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false)
   const [isUsedPaletteOpen, setIsUsedPaletteOpen] = useState(false)
 
   // Helper: navigate slides with direction tracking
@@ -1710,6 +1715,162 @@ export function RequisitionBuilderClient({
     [detailQuotation?.id, lead.id, requisitionItems, router]
   )
 
+  const handleImportRequisitionFile = useCallback(
+    async (
+      result: ParsedRequisitionResult,
+      options: { mode: 'append' | 'replace'; autoSave: boolean },
+    ) => {
+      const grouped = new Map<
+        string,
+        {
+          workCategory: RequisitionWorkCategory
+          subType: string
+          items: RequisitionItemInput[]
+        }
+      >()
+
+      for (const row of result.rows) {
+        const key = `${row.workCategory}::${row.subType}`
+        if (!grouped.has(key)) {
+          grouped.set(key, {
+            workCategory: row.workCategory as RequisitionWorkCategory,
+            subType: row.subType,
+            items: [],
+          })
+        }
+        grouped.get(key)!.items.push(row.item)
+      }
+
+      const existingSections = options.mode === 'replace' ? [] : [...(sectionsMap[EXTRA_KEY] ?? [])]
+      const nextExtraSections: CardSection[] = [...existingSections]
+      const nextItemsMap: ItemsMap = { ...itemsMap }
+
+      if (options.mode === 'replace') {
+        for (const sec of sectionsMap[EXTRA_KEY] ?? []) {
+          delete nextItemsMap[sectionItemKey(EXTRA_KEY, sec.id)]
+        }
+      }
+
+      for (const group of grouped.values()) {
+        const matchingExisting = nextExtraSections.find((s) => {
+          if (s.category !== group.workCategory) return false
+          if (group.workCategory === 'WALL_PANELING') return s.wallPanelingSubType === group.subType
+          if (group.workCategory === 'CABINETS_CLOSETS') return s.cabinetSubType === group.subType
+          if (group.workCategory === 'ACCESSORIES') return s.accessoriesSubType === group.subType
+          if (group.workCategory === 'APPLIANCES') return s.applianceSubType === group.subType
+          if (group.workCategory === 'CEILING' || group.workCategory === 'ELECTRICAL_WORK') {
+            return s.ceilingSubType === group.subType
+          }
+          return true
+        })
+
+        if (matchingExisting) {
+          const sKey = sectionItemKey(EXTRA_KEY, matchingExisting.id)
+          nextItemsMap[sKey] = [...(nextItemsMap[sKey] ?? []), ...group.items]
+        } else {
+          const newSecId = `sec-import-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          const newSec: CardSection = {
+            id: newSecId,
+            category: group.workCategory,
+            wallPanelingSubType: group.workCategory === 'WALL_PANELING' ? (group.subType as WallPanelingSubType) : undefined,
+            cabinetSubType: group.workCategory === 'CABINETS_CLOSETS' ? (group.subType as CabinetSubType) : undefined,
+            accessoriesSubType: group.workCategory === 'ACCESSORIES' ? (group.subType as AccessoriesSubType) : undefined,
+            applianceSubType: group.workCategory === 'APPLIANCES' ? (group.subType as ApplianceSubType) : undefined,
+            ceilingSubType:
+              group.workCategory === 'CEILING' || group.workCategory === 'ELECTRICAL_WORK'
+                ? (group.subType as CeilingSubType)
+                : undefined,
+            collapsed: false,
+          }
+          nextExtraSections.push(newSec)
+          nextItemsMap[sectionItemKey(EXTRA_KEY, newSecId)] = group.items
+        }
+      }
+
+      const nextSectionsMap: SectionsMap = {
+        ...sectionsMap,
+        [EXTRA_KEY]: nextExtraSections,
+      }
+
+      setSectionsMap(nextSectionsMap)
+      setItemsMap(nextItemsMap)
+      setViewModePreference('TOTAL')
+
+      if (options.autoSave) {
+        const flattened = flattenItems(nextItemsMap)
+        const res = await saveMaterialRequisition({
+          leadId: lead.id,
+          requisitionId: activeRequisitionId,
+          quotationDraftId: detailQuotation?.id,
+          status: 'DRAFT',
+          notes,
+          items: flattened,
+        })
+        if (res.success) {
+          if (res.requisitionId) setActiveRequisitionId(res.requisitionId)
+          if (res.requisitionNo) setActiveRequisitionNo(res.requisitionNo)
+          setLastSavedAt(new Date())
+          setLastSavedStatus('DRAFT')
+          toast.success(`Imported & saved ${result.rows.length} requisition items!`)
+        } else {
+          toast.error('Imported into builder, but auto-save failed', { description: res.error })
+        }
+      } else {
+        toast.success(`Imported ${result.rows.length} items into Total Requisition`)
+      }
+    },
+    [activeRequisitionId, detailQuotation?.id, itemsMap, lead.id, notes, sectionsMap],
+  )
+
+  const totalRequisitionSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string
+        productType: string
+        description: string
+        unit: string
+        qty: number
+        workCategory: string
+        sources: string[]
+      }
+    >()
+
+    const allCardKeys = Object.keys(sectionsMap)
+    for (const cardKey of allCardKeys) {
+      const cardSections = sectionsMap[cardKey] ?? []
+      const li = lineItems.find((l) => l.id === cardKey)
+      const sourceLabel = cardKey === EXTRA_KEY ? 'Total / Direct Entry' : (li?.description || 'Quotation Item')
+
+      for (const sec of cardSections) {
+        const rows = itemsMap[sectionItemKey(cardKey, sec.id)] ?? []
+        for (const row of rows) {
+          if (!row.materialName && !row.specifications && !(Number(row.finalQuantity) > 0)) continue
+          const formatted = formatMaterialItem(row, sec)
+          const key = `${row.workCategory}::${formatted.productType}::${formatted.materialDescription.toLowerCase()}::${formatted.unit.toLowerCase()}`
+          const qty = Number(row.finalQuantity) || 0
+          const existing = map.get(key)
+          if (existing) {
+            existing.qty += qty
+            if (!existing.sources.includes(sourceLabel)) existing.sources.push(sourceLabel)
+          } else {
+            map.set(key, {
+              key,
+              productType: formatted.productType,
+              description: formatted.materialDescription,
+              unit: formatted.unit,
+              qty,
+              workCategory: row.workCategory,
+              sources: [sourceLabel],
+            })
+          }
+        }
+      }
+    }
+
+    return Array.from(map.values())
+  }, [itemsMap, lineItems, sectionsMap])
+
   const handleSave = useCallback((status: SaveStatus = 'DRAFT') => {
     if (status === 'SUBMITTED') {
       const pending = requisitionItems.filter((item) => item.variantAttributes?.sourceScheduleKey && item.variantAttributes?.sourceQuantityStatus === 'NEEDS_CONFIRMATION')
@@ -2166,6 +2327,16 @@ export function RequisitionBuilderClient({
               {/* Quick action buttons in drawer */}
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                 <button
+                  type="button"
+                  onClick={() => setIsImportModalOpen(true)}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 transition-colors disabled:opacity-50 cursor-pointer"
+                  title="Import requisition from PDF, Excel, or Word file"
+                >
+                  <Upload className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  Import File
+                </button>
+                <button
                   onClick={() => setIsPartialPushModalOpen(true)}
                   disabled={isPending || requisitionItems.length === 0}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/10 hover:bg-purple-500/20 px-3 py-1.5 text-xs font-bold text-purple-800 dark:text-purple-300 transition-colors disabled:opacity-50 cursor-pointer"
@@ -2302,6 +2473,15 @@ export function RequisitionBuilderClient({
           sectionsMap={sectionsMap}
           itemsMap={itemsMap}
           notes={notes}
+        />
+      )}
+
+      {/* ── Import Requisition File Modal (PDF / Excel / Word) ── */}
+      {isImportModalOpen && (
+        <ImportRequisitionModal
+          isOpen={isImportModalOpen}
+          onClose={() => setIsImportModalOpen(false)}
+          onImportConfirm={handleImportRequisitionFile}
         />
       )}
 
@@ -2466,6 +2646,16 @@ export function RequisitionBuilderClient({
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
             <span>Used Materials</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsImportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 shadow-2xs hover:bg-emerald-500/20 transition-colors cursor-pointer"
+            title="Upload Wall Paneling, Cabinet, Ceiling, or Purchase Requisition (PDF, Excel, Word)"
+          >
+            <Upload className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Import File</span>
+          </button>
         </div>
 
         {/* Center: Slide Stepper Navigation */}
@@ -2499,7 +2689,7 @@ export function RequisitionBuilderClient({
         <div className="flex items-center rounded-lg border border-border/70 bg-card p-0.5 text-xs">
           <button
             onClick={() => setViewModePreference('SLIDE')}
-            className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+            className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
               viewModePreference === 'SLIDE'
                 ? 'bg-primary text-primary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
@@ -2509,13 +2699,29 @@ export function RequisitionBuilderClient({
           </button>
           <button
             onClick={() => setViewModePreference('ALL')}
-            className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+            className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
               viewModePreference === 'ALL'
                 ? 'bg-primary text-primary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             All Products
+          </button>
+          <button
+            onClick={() => setViewModePreference('TOTAL')}
+            className={`px-3 py-1 rounded-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
+              viewModePreference === 'TOTAL'
+                ? 'bg-[#1f363d] text-white shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Total Requisition</span>
+            {totalRequisitionSummary.length > 0 && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-300 font-bold">
+                {totalRequisitionSummary.length}
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -2773,11 +2979,29 @@ export function RequisitionBuilderClient({
                     </div>
                     <h2 className="text-xl md:text-2xl font-black text-foreground tracking-tight flex items-center gap-2">
                       <Sparkles className="w-6 h-6 text-amber-500" />
-                      Extra & General Materials
+                      Extra &amp; Total Requisition (Direct Entry)
                     </h2>
                     <p className="text-xs text-muted-foreground">
-                      Site supplies, general hardware, adhesives, and sundries not linked to a specific quotation product.
+                      Enter total requisitions directly or import a Wall Paneling, Cabinet, Ceiling, or Purchase file (PDF / Excel / Word).
                     </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsImportModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Import PDF / Excel / Word
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewModePreference('TOTAL')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background hover:bg-muted px-3.5 py-2 text-xs font-bold text-foreground shadow-xs transition-colors cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-primary" />
+                      View Total Summary
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2847,6 +3071,113 @@ export function RequisitionBuilderClient({
             </div>
           )}{/* end slide content conditional */}
           </div>{/* end animated slide wrapper */}
+        </div>
+      ) : viewModePreference === 'TOTAL' ? (
+        /* Total Requisition Consolidated View + Direct Entry */
+        <div className="space-y-6">
+          <div className="rounded-2xl border-2 border-[#1f363d]/30 bg-card p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black text-foreground flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-primary" />
+                  Total Requisition Summary ({totalRequisitionSummary.length} Items)
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Combined total materials across all rooms and direct/imported requisitions. Upload a PDF, Excel, or Word file to add or replace totals automatically.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsImportModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import Requisition File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPdfModalOpen(true)}
+                  disabled={totalMaterialRows === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-input bg-background hover:bg-muted px-3.5 py-2 text-xs font-bold text-foreground shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <Receipt className="w-3.5 h-3.5 text-blue-600" />
+                  Export Total PDF
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border/80 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#1f363d] text-white text-[10px] uppercase tracking-wider">
+                    <tr>
+                      <th className="py-2.5 px-3 w-12 text-center">SL</th>
+                      <th className="py-2.5 px-3 w-48">Category / Product Type</th>
+                      <th className="py-2.5 px-3">Material Description</th>
+                      <th className="py-2.5 px-3 text-center w-28">Total Qty</th>
+                      <th className="py-2.5 px-3 w-52">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60 bg-card">
+                    {totalRequisitionSummary.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-muted-foreground">
+                          No requisition items yet. Click <strong>Import Requisition File</strong> above to upload a PDF, Excel, or Word file, or add sections below.
+                        </td>
+                      </tr>
+                    ) : (
+                      totalRequisitionSummary.map((row, idx) => (
+                        <tr key={row.key} className="hover:bg-muted/30">
+                          <td className="py-2.5 px-3 text-center font-mono text-muted-foreground">
+                            {String(idx + 1).padStart(2, '0')}
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-foreground">
+                            {row.productType}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-foreground">
+                            {row.description}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-primary whitespace-nowrap">
+                            {Math.round(row.qty * 10) / 10} {row.unit}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-muted-foreground">
+                            {row.sources.join(', ')}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* Direct / Imported Total Requisition Editor */}
+          <ExtraCard
+            sections={getSectionsForCard(EXTRA_KEY)}
+            getRowsForSection={(sectionId) => getRowsForSection(EXTRA_KEY, sectionId)}
+            onChangeRow={(sectionId, ri, field, val) => updateRow(EXTRA_KEY, sectionId, ri, field, val)}
+            onUpdateVariant={(sectionId, ri, field, val) => updateVariant(EXTRA_KEY, sectionId, ri, field, val)}
+            onAddRow={(sectionId) => addRow(EXTRA_KEY, sectionId, undefined)}
+            onRemoveRow={(sectionId, ri) => removeRow(EXTRA_KEY, sectionId, ri)}
+            onLoadPreset={(sectionId, subType) => loadPresetForSection(EXTRA_KEY, sectionId, subType, undefined)}
+            onLoadCabinetPreset={(sectionId, subType) => loadCabinetPresetForSection(EXTRA_KEY, sectionId, subType, undefined)}
+            onLoadAccessoryPreset={(sectionId, subType) => loadAccessoryPresetForSection(EXTRA_KEY, sectionId, subType, undefined)}
+            onLoadAppliancePreset={(sectionId, subType) => loadAppliancePresetForSection(EXTRA_KEY, sectionId, subType, undefined)}
+            onAddSection={(cat, wpSub, cabSub, accSub, appSub, ceilSub, includeSchedule) => addSection(EXTRA_KEY, cat, wpSub, cabSub, accSub, appSub, ceilSub, undefined, includeSchedule)}
+            onRemoveSection={(sectionId) => removeSection(EXTRA_KEY, sectionId)}
+            onToggleSectionCollapse={(sectionId) => toggleSectionCollapse(EXTRA_KEY, sectionId)}
+            boqSavedAccessories={boqSavedAccessories}
+            onSelectSavedAccessory={(sectionId, ri, item) => handleSelectSavedAccessory(EXTRA_KEY, sectionId, ri, item)}
+            onSaveNewSavedAccessory={handleSaveNewAccessory}
+            boqSavedAppliances={boqSavedAppliances}
+            onSelectSavedAppliance={(sectionId, ri, item) => handleSelectSavedAppliance(EXTRA_KEY, sectionId, ri, item)}
+            onPasteItem={(sectionId, pItem) => handlePasteItemToSection(pItem, sectionId, EXTRA_KEY)}
+            onCopyRow={(sectionId, ri) => handleCopyRowFromSection(sectionId, ri, EXTRA_KEY)}
+            copiedItem={copiedMaterial}
+            copiedRowData={copiedRowData}
+          />
         </div>
       ) : (
         /* All Products Vertical View */
