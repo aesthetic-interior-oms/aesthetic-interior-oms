@@ -113,7 +113,7 @@ export default function MobileUsersPage() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ONLINE' | 'ACTIVE_TODAY' | 'OFFLINE' | 'NEVER'>('ALL')
   const [platformFilter, setPlatformFilter] = useState<'ALL' | 'android' | 'ios'>('ALL')
   const [versionFilter, setVersionFilter] = useState<string>('ALL')
-  const [groupByDept, setGroupByDept] = useState(true)
+  const [viewMode, setViewMode] = useState<'DEPT' | 'VERSION' | 'FLAT'>('DEPT')
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
 
@@ -219,6 +219,55 @@ export default function MobileUsersPage() {
     })
     return g
   }, [filtered, selectedDept])
+
+  const groupedByVersion = useMemo(() => {
+    const groups = new Map<string, { key: string; label: string; isLatest: boolean; isNotInstalled: boolean; isUnknown: boolean; users: MobileUser[] }>()
+    const latestVer = data?.versionStats?.latestVersion ?? null
+
+    filtered.forEach(u => {
+      const ver = u.appVersion?.trim() || ''
+      let key: string
+      let label: string
+      let isLatest = false
+      let isNotInstalled = false
+      let isUnknown = false
+
+      if (!u.hasMobileRecord) {
+        key = '__NOT_INSTALLED__'
+        label = 'Not Installed'
+        isNotInstalled = true
+      } else if (!ver) {
+        key = '__UNKNOWN__'
+        label = 'Old APK (No Version Reported)'
+        isUnknown = true
+      } else {
+        key = ver
+        label = `v${ver}`
+        isLatest = latestVer !== null && ver === latestVer
+      }
+
+      const existing = groups.get(key)
+      if (existing) {
+        existing.users.push(u)
+      } else {
+        groups.set(key, { key, label, isLatest, isNotInstalled, isUnknown, users: [u] })
+      }
+    })
+
+    // Order: Latest first, then known versions (using API breakdown order), then Unknown, then Not Installed
+    const breakdownOrder = new Map<string, number>()
+    data?.versionStats?.breakdown.forEach((b, idx) => breakdownOrder.set(b.version, idx))
+
+    return [...groups.values()].sort((a, b) => {
+      if (a.isNotInstalled !== b.isNotInstalled) return a.isNotInstalled ? 1 : -1
+      if (a.isUnknown !== b.isUnknown) return a.isUnknown ? 1 : -1
+      if (a.isLatest !== b.isLatest) return a.isLatest ? -1 : 1
+      const oa = breakdownOrder.get(a.key) ?? 999
+      const ob = breakdownOrder.get(b.key) ?? 999
+      if (oa !== ob) return oa - ob
+      return b.key.localeCompare(a.key)
+    })
+  }, [filtered, data?.versionStats])
 
   const renderRow = (u: MobileUser) => {
     const initials = u.fullName.split(' ').slice(0, 2).map(n => n[0]?.toUpperCase()).join('')
@@ -390,10 +439,17 @@ export default function MobileUsersPage() {
               <Activity className={`mr-1.5 h-3.5 w-3.5 ${autoRefresh ? 'text-emerald-500 animate-pulse' : 'text-muted-foreground'}`} />
               Auto: {autoRefresh ? '30s' : 'Off'}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setGroupByDept(p => !p)} className="text-xs h-8">
-              <Layers className="mr-1.5 h-3.5 w-3.5" />
-              {groupByDept ? 'Flat List' : 'By Department'}
-            </Button>
+            <div className="flex items-center rounded-lg border border-border bg-muted/30 p-0.5">
+              <Button variant={viewMode === 'DEPT' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('DEPT')} className="text-xs h-7 px-2.5">
+                <Building2 className="mr-1 h-3.5 w-3.5" /> By Dept
+              </Button>
+              <Button variant={viewMode === 'VERSION' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('VERSION')} className="text-xs h-7 px-2.5">
+                <Tag className="mr-1 h-3.5 w-3.5" /> By Version
+              </Button>
+              <Button variant={viewMode === 'FLAT' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('FLAT')} className="text-xs h-7 px-2.5">
+                <Layers className="mr-1 h-3.5 w-3.5" /> Flat
+              </Button>
+            </div>
             <Button variant="default" size="sm" onClick={() => void load(true)} disabled={refreshing} className="gap-2 text-xs h-8">
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
             </Button>
@@ -596,11 +652,83 @@ export default function MobileUsersPage() {
             <Smartphone className="h-8 w-8 mx-auto mb-2 text-muted-foreground/40" />
             No users match the selected filters.
           </Card>
-        ) : groupByDept ? (
+        ) : viewMode === 'DEPT' ? (
           <div className="space-y-5 w-full">
             {Object.entries(grouped).map(([dept, users]) => (
               <DeptTable key={dept} deptName={dept} users={users} />
             ))}
+          </div>
+        ) : viewMode === 'VERSION' ? (
+          <div className="space-y-5 w-full">
+            {groupedByVersion.map((group) => {
+              const collapseKey = `ver:${group.key}`
+              const isCollapsed = collapsed[collapseKey]
+              const onlineCount = group.users.filter(u => u.mobileStatus === 'ONLINE').length
+              return (
+                <Card key={group.key} className="border-border/70 overflow-hidden shadow-sm w-full">
+                  <div
+                    onClick={() => toggle(collapseKey)}
+                    className="flex flex-wrap items-center justify-between px-4 py-3 bg-muted/30 border-b border-border/70 cursor-pointer hover:bg-muted/50 transition-colors select-none"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className={`p-1.5 rounded-lg ${
+                        group.isLatest
+                          ? 'bg-emerald-500/10 text-emerald-600'
+                          : group.isNotInstalled
+                          ? 'bg-slate-500/10 text-slate-500'
+                          : 'bg-amber-500/10 text-amber-600'
+                      }`}>
+                        <Tag className="h-4 w-4" />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-sm text-foreground font-mono">{group.label}</span>
+                        {group.isLatest && (
+                          <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[10px]">
+                            Latest
+                          </Badge>
+                        )}
+                        {!group.isLatest && !group.isNotInstalled && (
+                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px]">
+                            Outdated
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className="text-xs font-normal">
+                          {group.users.length} user{group.users.length !== 1 ? 's' : ''}
+                        </Badge>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {onlineCount > 0 && (
+                        <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1.5 text-[11px]">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" /> {onlineCount} Online
+                        </Badge>
+                      )}
+                      {isCollapsed ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronUp className="h-4 w-4 text-muted-foreground" />}
+                    </div>
+                  </div>
+                  {!isCollapsed && (
+                    <div className="overflow-x-auto w-full">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-muted/20 border-b border-border text-muted-foreground font-medium uppercase tracking-wider text-[11px]">
+                          <tr>
+                            <th className="py-2.5 px-4">User</th>
+                            <th className="py-2.5 px-3">Department / Role</th>
+                            <th className="py-2.5 px-3">Mobile Status</th>
+                            <th className="py-2.5 px-3">Platform & Version</th>
+                            <th className="py-2.5 px-3">Last Active</th>
+                            <th className="py-2.5 px-3">Last Login</th>
+                            <th className="py-2.5 px-4 text-center">Push Notifications</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {group.users.map(renderRow)}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Card>
+              )
+            })}
           </div>
         ) : (
           <Card className="border-border/60 overflow-hidden shadow-sm w-full">
