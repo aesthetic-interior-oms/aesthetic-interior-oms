@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
-import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts, isProjectCoordinator, resolveConveyanceCompanions } from '@/lib/conveyance'
+import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts, isProjectCoordinator, isRequisitionLeader, resolveConveyanceCompanions } from '@/lib/conveyance'
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
 import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
@@ -155,7 +155,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   })
   if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
 
-  // Project Coordinator conveyance requests can ONLY be approved/rejected by Accounts or Admin
+  // Project Coordinator and Requisition Leader conveyance requests can ONLY be approved/rejected by Accounts or Admin
   const requesterDepts = (current.requester?.userDepartments ?? []).map((r) =>
     normalizeDepartmentName(r.department.name),
   )
@@ -167,10 +167,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     requesterDepts.includes('PROJECT_CORDINATOR') ||
     requesterRoles.includes('PROJECT_COORDINATOR') ||
     requesterRoles.includes('PROJECT_CORDINATOR')
+  const isRequesterRequisitionLeader =
+    requesterRoles.includes('PROCUREMENT_TEAM_LEADER') ||
+    requesterRoles.includes('PROCUREMENT_LEADER')
 
-  if (isRequesterPc && !isConveyanceAccounts(actor)) {
+  if ((isRequesterPc || isRequesterRequisitionLeader) && !isConveyanceAccounts(actor)) {
     return NextResponse.json(
-      { success: false, error: 'Only Accounts or Admin can review Project Coordinator conveyance requests.' },
+      { success: false, error: 'Only Accounts or Admin can review Project Coordinator or Requisition Leader conveyance requests.' },
       { status: 403 },
     )
   }
@@ -214,7 +217,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   let pcNote: string | null = null
   if (status === 'APPROVED' && resolvedApprovedAmount < originalAmount) {
     const deducted = Math.round((originalAmount - resolvedApprovedAmount + Number.EPSILON) * 100) / 100
-    const reviewerLabel = isProjectCoordinator(actor) ? 'PC' : isConveyanceAccounts(actor) ? 'Accounts' : 'Verifier'
+    const reviewerLabel = isProjectCoordinator(actor)
+      ? 'PC'
+      : isRequisitionLeader(actor)
+        ? 'Requisition Leader'
+        : isConveyanceAccounts(actor)
+          ? 'Accounts'
+          : 'Verifier'
     pcNote = `${reviewerLabel} deducted ৳${deducted.toLocaleString('en-BD', { maximumFractionDigits: 2 })} from prepared amount of ৳${originalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}.`
   }
 

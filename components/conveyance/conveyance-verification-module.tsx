@@ -151,6 +151,7 @@ type Permissions = {
   isAccounts: boolean
   isPc: boolean
   isBoqLeader: boolean
+  isRequisitionLeader?: boolean
   currentUserId: string
 }
 
@@ -521,7 +522,7 @@ export function ConveyanceVerificationModule({
     approvedAmount: string,
     paymentDetails?: ConveyancePaymentDetails,
   ) => {
-    const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
+    const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts || permissions?.isRequisitionLeader)
     const bodyPayload: Record<string, unknown> = {
       status: action,
       accountsNote: note.trim() || undefined,
@@ -1594,7 +1595,7 @@ export function ConveyanceVerificationModule({
                     req.requesterId === permissions?.currentUserId &&
                     !permissions?.isAccounts
                   const isExpanded = !!expandedRows[req.id]
-                  const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
+                  const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts || permissions?.isRequisitionLeader)
                   const canEditAmountCell = req.status === 'PENDING' && canAdjustApprovedAmount && !isOwnRequest
                   const canEditNoteCell =
                     (req.status === 'PENDING' && !isOwnRequest) ||
@@ -1995,7 +1996,7 @@ export function ConveyanceVerificationModule({
                         req.requesterId === permissions?.currentUserId &&
                         !permissions?.isAccounts
                       const isExpanded = !!expandedRows[req.id]
-                      const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts)
+                      const canAdjustApprovedAmount = Boolean(permissions?.isPc || permissions?.isAccounts || permissions?.isRequisitionLeader)
                       const canEditAmountCell = req.status === 'PENDING' && canAdjustApprovedAmount && !isOwnRequest
                       const canEditNoteCell =
                         (req.status === 'PENDING' && !isOwnRequest) ||
@@ -2665,7 +2666,7 @@ export function ConveyanceVerificationModule({
             </DialogTitle>
             <DialogDescription className="text-xs">
               {reviewDialog.action === 'APPROVED'
-                ? permissions?.isPc || permissions?.isAccounts
+                ? permissions?.isPc || permissions?.isAccounts || permissions?.isRequisitionLeader
                   ? 'Review and set the approved amount. If you reduce it, both the prepared and approved values will be shown with a deduction note.'
                   : 'Approving will verify this conveyance expense and assign an official voucher ready for Accounts disbursement.'
                 : reviewDialog.action === 'REJECTED'
@@ -2732,7 +2733,7 @@ export function ConveyanceVerificationModule({
           )}
 
           {/* PC / Accounts: Approved Amount Input */}
-          {reviewDialog.action === 'APPROVED' && (permissions?.isPc || permissions?.isAccounts) && reviewDialog.request && (
+          {reviewDialog.action === 'APPROVED' && (permissions?.isPc || permissions?.isAccounts || permissions?.isRequisitionLeader) && reviewDialog.request && (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Wallet className="h-3.5 w-3.5 text-emerald-600" />

@@ -82,8 +82,13 @@ export function isBoqTeamLeader(actor: NonNullable<Awaited<ReturnType<typeof get
   return hasBoqLeaderRole(roles)
 }
 
+export function isRequisitionLeader(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
+  const roles = (actor.userRoles ?? []).map((row) => row.role.name.trim().toUpperCase().replace(/\s+/g, '_'))
+  return roles.includes('PROCUREMENT_TEAM_LEADER') || roles.includes('PROCUREMENT_LEADER')
+}
+
 export function canVerifyConveyance(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
-  return isConveyanceAccounts(actor) || isProjectCoordinator(actor) || isBoqTeamLeader(actor)
+  return isConveyanceAccounts(actor) || isProjectCoordinator(actor) || isBoqTeamLeader(actor) || isRequisitionLeader(actor)
 }
 
 export function canManageConveyanceHistory(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {

@@ -8,6 +8,7 @@ import {
   isBoqTeamLeader,
   isConveyanceAccounts,
   isProjectCoordinator,
+  isRequisitionLeader,
   parseConveyanceRange,
   resolveConveyanceCompanions,
 } from '@/lib/conveyance'
@@ -36,15 +37,63 @@ export async function GET(request: NextRequest) {
       : 'transportation'
   const billWhere: Prisma.ConveyanceBillWhereInput =
     dateBy === 'transportation' ? { date } : {}
-  const baseWhere: Prisma.ConveyanceRequestWhereInput =
-    dateBy === 'submitted'
+  const nonAccountsAuditExclusion: Prisma.ConveyanceRequestWhereInput =
+    manage && !isConveyanceAccounts(actor)
+      ? {
+          requesterId: { not: actor.id },
+          requester: {
+            is: {
+              AND: [
+                {
+                  userDepartments: {
+                    none: {
+                      department: {
+                        name: {
+                          in: ['PROJECT_COORDINATOR', 'PROJECT_CORDINATOR', 'Project Coordinator', 'Project Cordinator'],
+                          mode: 'insensitive',
+                        },
+                      },
+                    },
+                  },
+                },
+                {
+                  userRoles: {
+                    none: {
+                      role: {
+                        name: {
+                          in: [
+                            'PROJECT_COORDINATOR',
+                            'PROJECT_CORDINATOR',
+                            'PROCUREMENT_TEAM_LEADER',
+                            'PROCUREMENT_LEADER',
+                          ],
+                          mode: 'insensitive',
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        }
+      : {}
+  const baseWhere: Prisma.ConveyanceRequestWhereInput = {
+    ...(dateBy === 'submitted'
       ? { createdAt: date }
       : dateBy === 'transportation'
         ? { bills: { some: billWhere } }
-        : {}
+        : {}),
+    ...(manage ? nonAccountsAuditExclusion : {}),
+  }
   if (!manage) baseWhere.requesterId = actor.id
   const requesterId = manage ? params.get('receivedBy') : null
-  if (requesterId) baseWhere.requesterId = requesterId
+  if (requesterId) {
+    baseWhere.AND = [
+      ...(Array.isArray(baseWhere.AND) ? baseWhere.AND : baseWhere.AND ? [baseWhere.AND] : []),
+      { requesterId },
+    ]
+  }
   const voucher = manage ? params.get('voucher')?.trim() : ''
   if (voucher) baseWhere.voucherNo = { contains: voucher, mode: 'insensitive' }
 
@@ -221,7 +270,8 @@ export async function GET(request: NextRequest) {
           by: ['status'],
           where: {
             ...(dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }),
-            ...(requesterId ? { requesterId } : {}),
+            ...nonAccountsAuditExclusion,
+            ...(requesterId ? { AND: [{ requesterId }] } : {}),
             ...(voucher ? { voucherNo: { contains: voucher, mode: 'insensitive' } } : {}),
           },
           _count: { id: true },
@@ -269,6 +319,7 @@ export async function GET(request: NextRequest) {
       isAccounts: isConveyanceAccounts(actor),
       isPc: isProjectCoordinator(actor),
       isBoqLeader: isBoqTeamLeader(actor),
+      isRequisitionLeader: isRequisitionLeader(actor),
       currentUserId: actor.id,
     },
     actor: {
