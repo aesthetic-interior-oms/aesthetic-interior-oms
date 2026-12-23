@@ -8,6 +8,7 @@ import {
   isBoqTeamLeader,
   isConveyanceAccounts,
   isProjectCoordinator,
+  isProtectedConveyanceRequester,
   isRequisitionLeader,
   parseConveyanceRange,
   resolveConveyanceCompanions,
@@ -113,23 +114,53 @@ export async function GET(request: NextRequest) {
     where.status = 'PAID'
   }
 
-  const rawRequests = await prisma.conveyanceRequest.findMany({
+  const rawRequestsDb = await prisma.conveyanceRequest.findMany({
     where,
     include: {
-      requester: { select: { id: true, fullName: true, email: true, userDepartments: { select: { department: { select: { name: true } } } } } },
+      requester: {
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          userDepartments: { select: { department: { select: { name: true } } } },
+          userRoles: { select: { role: { select: { name: true } } } },
+        },
+      },
       reviewedBy: { select: { fullName: true } },
       bills: { orderBy: { date: 'desc' } },
       companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
     },
     orderBy: { createdAt: 'desc' },
   })
-  const [users, members, paymentAccounts] = await Promise.all([
+  const isAccountsActor = isConveyanceAccounts(actor)
+  const rawRequests =
+    manage && !isAccountsActor
+      ? rawRequestsDb.filter(
+          (r) => r.requesterId !== actor.id && !isProtectedConveyanceRequester(r.requester),
+        )
+      : rawRequestsDb
+  const [rawUsers, members, paymentAccounts] = await Promise.all([
     manage
-      ? prisma.user.findMany({ where: { isActive: true, conveyanceRequests: { some: {} } }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } })
+      ? prisma.user.findMany({
+          where: { isActive: true, conveyanceRequests: { some: {} } },
+          select: {
+            id: true,
+            fullName: true,
+            userDepartments: { select: { department: { select: { name: true } } } },
+            userRoles: { select: { role: { select: { name: true } } } },
+          },
+          orderBy: { fullName: 'asc' },
+        })
       : Promise.resolve([]),
     prisma.user.findMany({ where: { isActive: true }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } }),
     manage ? getSavedPaymentAccountsConfig() : Promise.resolve(null),
   ])
+  const users =
+    manage && !isAccountsActor
+      ? rawUsers
+          .filter((u) => u.id !== actor.id && !isProtectedConveyanceRequester(u))
+          .map(({ id, fullName }) => ({ id, fullName }))
+      : rawUsers.map(({ id, fullName }) => ({ id, fullName }))
 
   const rawRequestIds = rawRequests.map((r) => r.id)
   const auditLogs = rawRequestIds.length

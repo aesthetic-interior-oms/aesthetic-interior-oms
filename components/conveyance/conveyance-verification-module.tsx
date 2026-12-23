@@ -131,7 +131,9 @@ type ConveyanceRow = {
     purpose: string
     amount: number
   }>
-  requester: ConveyanceBill['requester']
+  requester: ConveyanceBill['requester'] & {
+    userRoles?: Array<{ role: { name: string } }>
+  }
   reviewedBy: { fullName: string } | null
 }
 
@@ -661,8 +663,39 @@ export function ConveyanceVerificationModule({
     }
   }
 
-  const requests = payload?.requests ?? []
+  const rawRequests = payload?.requests ?? []
   const permissions = payload?.permissions
+
+  const requests = useMemo(() => {
+    if (permissions?.isAccounts) return rawRequests
+    return rawRequests.filter((r) => {
+      if (permissions?.currentUserId && r.requesterId === permissions.currentUserId) {
+        return false
+      }
+      const depts = (r.requester.userDepartments ?? []).map((d) =>
+        d.department.name.trim().toUpperCase().replace(/[\s-]+/g, '_'),
+      )
+      const roles = (r.requester.userRoles ?? []).map((ur) =>
+        ur.role.name.trim().toUpperCase().replace(/[\s-]+/g, '_'),
+      )
+      const isPc =
+        depts.some((d) => d.includes('PROJECT_COORDINATOR') || d.includes('PROJECT_CORDINATOR')) ||
+        roles.some((role) => role.includes('PROJECT_COORDINATOR') || role.includes('PROJECT_CORDINATOR'))
+      const isBoqLeader =
+        roles.includes('BOQ_TEAM_LEADER') ||
+        roles.includes('BOQ_LEADER') ||
+        (depts.some((d) => d === 'BOQ' || d === 'BOQ_TEAM' || d === 'BOQ_DEPARTMENT') &&
+          roles.some((role) => role === 'LEADER' || role === 'TEAM_LEADER'))
+      const isReqLeader =
+        roles.includes('PROCUREMENT_TEAM_LEADER') ||
+        roles.includes('PROCUREMENT_LEADER') ||
+        roles.includes('REQUISITION_LEADER') ||
+        roles.includes('REQUISITION_TEAM_LEADER') ||
+        (depts.some((d) => d.includes('PROCUREMENT') || d === 'REQUISITION') &&
+          roles.some((role) => role === 'LEADER' || role === 'TEAM_LEADER'))
+      return !isPc && !isBoqLeader && !isReqLeader
+    })
+  }, [rawRequests, permissions?.isAccounts, permissions?.currentUserId])
 
   // Client-side text search
   const filteredRequests = useMemo(() => {
