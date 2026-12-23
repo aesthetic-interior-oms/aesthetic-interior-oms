@@ -35,6 +35,10 @@ import {
   RequisitionPdfExportModal,
   formatMaterialItem,
 } from '@/app/crm/boq/builder/[leadId]/_components/requisition-pdf-modal'
+import {
+  resolveLaminateFinishKind,
+  type LaminateFinishKind,
+} from '@/components/crm/quotation/pdf/RequisitionDocument'
 import type {
   AccessoriesSubType,
   ApplianceSubType,
@@ -57,6 +61,79 @@ type RequisitionBatch = {
   notes: string | null
   createdAt?: string
   items: SavedRequisitionItem[]
+}
+
+const FINISH_BADGE_CLASSES: Record<LaminateFinishKind, { label: string; cls: string }> = {
+  HPL: { label: 'HPL PASTING', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30' },
+  PRELAMINATED: { label: 'PRE-LAMINATED', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30' },
+  DUCO: { label: 'DUCO', cls: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30' },
+  RAW: { label: 'RAW BOARD', cls: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30' },
+}
+
+function FinishBadgeCell({ value, explicitType }: { value?: string; explicitType?: string }) {
+  const kind = resolveLaminateFinishKind(value, explicitType)
+  const badge = FINISH_BADGE_CLASSES[kind]
+  const cleanValue = (value || '')
+    .replace(/\s*\((both sides?|same|same as front|f\/l|b\/l|front|back)\)/gi, '')
+    .trim()
+
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className={`inline-flex w-fit items-center px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-wide ${badge.cls}`}>
+        {badge.label}
+      </span>
+      {kind !== 'RAW' && cleanValue ? (
+        <span className="font-semibold text-foreground text-xs">{cleanValue}</span>
+      ) : null}
+    </div>
+  )
+}
+
+type CategorizedSummaryRow = {
+  key: string
+  mainCategory: 'WALL_PANELING' | 'CABINETS_CLOSETS' | 'CEILING_ELECTRICAL' | 'ACCESSORIES' | 'APPLIANCES' | 'OTHERS'
+  subGroupKey: string
+  subGroupLabel: string
+  isBoard: boolean
+  thickness?: string
+  frontLaminate?: string
+  backLaminate?: string
+  frontLaminateType?: string
+  backLaminateType?: string
+  baseMaterial?: string
+  productType: string
+  description: string
+  unit: string
+  qty: number
+  sources: string[]
+}
+
+const CATEGORY_FILTER_TABS: { key: CategorizedSummaryRow['mainCategory'] | 'ALL'; label: string }[] = [
+  { key: 'ALL', label: 'All Categories' },
+  { key: 'WALL_PANELING', label: 'Wall Paneling' },
+  { key: 'CABINETS_CLOSETS', label: 'Cabinets & Closets' },
+  { key: 'CEILING_ELECTRICAL', label: 'Ceiling & Electrical' },
+  { key: 'ACCESSORIES', label: 'Accessories' },
+  { key: 'APPLIANCES', label: 'Appliances' },
+  { key: 'OTHERS', label: 'Others' },
+]
+
+const SUBGROUP_SORT_ORDER: Record<string, number> = {
+  'WALL_PANELING::BOARDS': 1,
+  'WALL_PANELING::DECORATIVE': 2,
+  'WALL_PANELING::HARDWARE': 3,
+  'WALL_PANELING::NAILS': 4,
+  'WALL_PANELING::ADHESIVES': 5,
+  'WALL_PANELING::OTHER': 6,
+  'CABINETS_CLOSETS::BOARDS': 10,
+  'CABINETS_CLOSETS::SHUTTER': 11,
+  'CABINETS_CLOSETS::HARDWARE': 12,
+  'CABINETS_CLOSETS::OTHER': 13,
+  'CEILING_ELECTRICAL::LIGHTING': 20,
+  'CEILING_ELECTRICAL::ELECTRICAL': 21,
+  'ACCESSORIES::ALL': 30,
+  'APPLIANCES::ALL': 40,
+  'OTHERS::ALL': 50,
 }
 
 export function TotalRequisitionClient({
@@ -88,6 +165,7 @@ export function TotalRequisitionClient({
   const [isSaving, setIsSaving] = useState(false)
   const [isImportModalOpen, setIsImportModalOpen] = useState(false)
   const [pdfModalScope, setPdfModalScope] = useState<'SIMPLE' | 'FLOOR_BASED' | null>(null)
+  const [floorCategoryFilter, setFloorCategoryFilter] = useState<CategorizedSummaryRow['mainCategory'] | 'ALL'>('ALL')
 
   // Simple Requisition State (kept strictly separate from Floor-Based)
   const initialSimple = useMemo(() => {
@@ -139,17 +217,7 @@ export function TotalRequisitionClient({
   }, [floorRequisitions])
 
   const floorSummaryRows = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        key: string
-        productType: string
-        description: string
-        unit: string
-        qty: number
-        sources: string[]
-      }
-    >()
+    const map = new Map<string, CategorizedSummaryRow>()
 
     for (const [cardKey, sections] of Object.entries(floorCombined.sectionsMap)) {
       const li = lineItems.find((l) => l.id === cardKey)
@@ -163,7 +231,83 @@ export function TotalRequisitionClient({
         for (const row of rows) {
           if (!row.materialName && !row.specifications && !(Number(row.finalQuantity) > 0)) continue
           const formatted = formatMaterialItem(row, sec)
-          const key = `${row.workCategory}::${formatted.productType}::${formatted.materialDescription.toLowerCase()}::${formatted.unit.toLowerCase()}`
+          const isBoard = Boolean(
+            formatted.thickness ||
+            formatted.frontLaminate ||
+            formatted.isCabinet ||
+            formatted.productType === 'Boards' ||
+            formatted.productType === 'Cabinet / Closet Boards',
+          )
+
+          let mainCategory: CategorizedSummaryRow['mainCategory'] = 'OTHERS'
+          let subGroupKey = 'OTHERS::ALL'
+          let subGroupLabel = 'Other / General Supplies'
+
+          if (sec.category === 'WALL_PANELING' || row.workCategory === 'WALL_PANELING') {
+            mainCategory = 'WALL_PANELING'
+            const wpSub = sec.wallPanelingSubType
+            if (wpSub === 'CORE_BOARDS' || isBoard) {
+              subGroupKey = 'WALL_PANELING::BOARDS'
+              subGroupLabel = 'Wall Paneling — Boards'
+            } else if (wpSub === 'LOUVERS_PROFILES' || formatted.productType === 'Decorative Panels') {
+              subGroupKey = 'WALL_PANELING::DECORATIVE'
+              subGroupLabel = 'Wall Paneling — Decorative Panels'
+            } else if (wpSub === 'SCREWS_FASTENERS' || formatted.productType === 'Hardware ( Screw )') {
+              subGroupKey = 'WALL_PANELING::HARDWARE'
+              subGroupLabel = 'Wall Paneling — Hardware (Screws & Fasteners)'
+            } else if (wpSub === 'NAILS_PINS') {
+              subGroupKey = 'WALL_PANELING::NAILS'
+              subGroupLabel = 'Wall Paneling — Nails & Pins'
+            } else if (wpSub === 'ADHESIVES') {
+              subGroupKey = 'WALL_PANELING::ADHESIVES'
+              subGroupLabel = 'Wall Paneling — Adhesives & Glues'
+            } else {
+              subGroupKey = 'WALL_PANELING::OTHER'
+              subGroupLabel = 'Wall Paneling — Other Materials'
+            }
+          } else if (sec.category === 'CABINETS_CLOSETS' || row.workCategory === 'CABINETS_CLOSETS') {
+            mainCategory = 'CABINETS_CLOSETS'
+            if (sec.cabinetSubType === 'HPL_PASTING') {
+              subGroupKey = 'CABINETS_CLOSETS::SHUTTER'
+              subGroupLabel = 'Cabinets — Shutter Finishes'
+            } else if ((sec.cabinetSubType as string) === 'HARDWARE_ACCESSORIES') {
+              subGroupKey = 'CABINETS_CLOSETS::HARDWARE'
+              subGroupLabel = 'Cabinets — Hardware & Hinges'
+            } else if (isBoard) {
+              subGroupKey = 'CABINETS_CLOSETS::BOARDS'
+              subGroupLabel = 'Cabinets — Carcass & Core Boards'
+            } else {
+              subGroupKey = 'CABINETS_CLOSETS::OTHER'
+              subGroupLabel = 'Cabinets — Deliverables & Others'
+            }
+          } else if (
+            sec.category === 'CEILING' ||
+            sec.category === 'ELECTRICAL_WORK' ||
+            row.workCategory === 'CEILING' ||
+            row.workCategory === 'ELECTRICAL_WORK'
+          ) {
+            mainCategory = 'CEILING_ELECTRICAL'
+            if (sec.ceilingSubType === 'ELECTRICAL_DEVICES' || row.workCategory === 'ELECTRICAL_WORK') {
+              subGroupKey = 'CEILING_ELECTRICAL::ELECTRICAL'
+              subGroupLabel = 'Ceiling & Electrical — Devices, Drivers & Switches'
+            } else {
+              subGroupKey = 'CEILING_ELECTRICAL::LIGHTING'
+              subGroupLabel = 'Ceiling & Electrical — Ceiling Lighting & Profiles'
+            }
+          } else if (sec.category === 'ACCESSORIES' || row.workCategory === 'ACCESSORIES') {
+            mainCategory = 'ACCESSORIES'
+            subGroupKey = 'ACCESSORIES::ALL'
+            subGroupLabel = 'Accessories & Hardware Fittings'
+          } else if (sec.category === 'APPLIANCES' || row.workCategory === 'APPLIANCES') {
+            mainCategory = 'APPLIANCES'
+            subGroupKey = 'APPLIANCES::ALL'
+            subGroupLabel = 'Kitchen & Home Appliances'
+          }
+
+          const key = isBoard
+            ? `${subGroupKey}::${(formatted.thickness || '').toLowerCase()}::${(formatted.frontLaminateType || '').toLowerCase()}:${(formatted.frontLaminate || '').toLowerCase()}::${(formatted.backLaminateType || '').toLowerCase()}:${(formatted.backLaminate || '').toLowerCase()}::${(formatted.baseMaterial || '').toLowerCase()}::${formatted.unit.toLowerCase()}`
+            : `${subGroupKey}::${formatted.productType}::${formatted.materialDescription.toLowerCase()}::${formatted.unit.toLowerCase()}`
+
           const qty = Number(row.finalQuantity) || 0
           const existing = map.get(key)
           if (existing) {
@@ -172,6 +316,16 @@ export function TotalRequisitionClient({
           } else {
             map.set(key, {
               key,
+              mainCategory,
+              subGroupKey,
+              subGroupLabel,
+              isBoard,
+              thickness: formatted.thickness,
+              frontLaminate: formatted.frontLaminate,
+              backLaminate: formatted.backLaminate,
+              frontLaminateType: formatted.frontLaminateType,
+              backLaminateType: formatted.backLaminateType,
+              baseMaterial: formatted.baseMaterial,
               productType: formatted.productType,
               description: formatted.materialDescription,
               unit: formatted.unit,
@@ -183,8 +337,44 @@ export function TotalRequisitionClient({
       }
     }
 
-    return Array.from(map.values())
+    return Array.from(map.values()).sort((a, b) => {
+      const orderA = SUBGROUP_SORT_ORDER[a.subGroupKey] ?? 99
+      const orderB = SUBGROUP_SORT_ORDER[b.subGroupKey] ?? 99
+      if (orderA !== orderB) return orderA - orderB
+      return a.description.localeCompare(b.description)
+    })
   }, [areas, floorCombined.itemsMap, floorCombined.sectionsMap, lineItems])
+
+  const groupedFloorSections = useMemo(() => {
+    const filtered =
+      floorCategoryFilter === 'ALL'
+        ? floorSummaryRows
+        : floorSummaryRows.filter((r) => r.mainCategory === floorCategoryFilter)
+
+    const groups = new Map<
+      string,
+      {
+        subGroupKey: string
+        subGroupLabel: string
+        isBoard: boolean
+        rows: CategorizedSummaryRow[]
+      }
+    >()
+
+    for (const row of filtered) {
+      if (!groups.has(row.subGroupKey)) {
+        groups.set(row.subGroupKey, {
+          subGroupKey: row.subGroupKey,
+          subGroupLabel: row.subGroupLabel,
+          isBoard: row.isBoard,
+          rows: [],
+        })
+      }
+      groups.get(row.subGroupKey)!.rows.push(row)
+    }
+
+    return Array.from(groups.values())
+  }, [floorCategoryFilter, floorSummaryRows])
 
   // ── Simple Requisition Handlers ──
   const getRowsForSection = useCallback(
@@ -425,7 +615,7 @@ export function TotalRequisitionClient({
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <div className="w-full px-3 sm:px-6 py-4 sm:py-6 space-y-5">
       {/* Top Header */}
       <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -613,79 +803,152 @@ export function TotalRequisitionClient({
           </div>
         </div>
       ) : (
-        /* ─── VIEW 2: FLOOR-BASED REQUISITION (READ-ONLY COMBINED FROM ROOMS/FLOORS) ─── */
-        <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-black text-foreground flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-blue-600" />
-                Combined Floor-Based Requisition ({floorSummaryRows.length} Material Types)
-              </h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Aggregated from {floorRequisitions.length} floor/room-based requisition batch
-                {floorRequisitions.length === 1 ? '' : 'es'}. Simple Requisition items are never mixed here.
-              </p>
+        /* ─── VIEW 2: FLOOR-BASED REQUISITION (SEPARATED BY CATEGORY & SUB-SECTION) ─── */
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-black text-foreground flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-blue-600" />
+                  Combined Floor-Based Requisition ({floorSummaryRows.length} Material Types)
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Aggregated from {floorRequisitions.length} floor/room-based requisition batch
+                  {floorRequisitions.length === 1 ? '' : 'es'}, separated by Wall Paneling, Cabinets, Ceiling, Accessories &amp; Others.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href={`/crm/boq/builder/${lead.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-input bg-background hover:bg-muted px-3.5 py-2 text-xs font-bold text-foreground"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Edit in Floor-Based Builder
+                </Link>
+                <button
+                  type="button"
+                  disabled={floorSummaryRows.length === 0}
+                  onClick={() => setPdfModalScope('FLOOR_BASED')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1f363d] hover:bg-[#16272c] px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  Export Floor-Based PDF
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Link
-                href={`/crm/boq/builder/${lead.id}`}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-input bg-background hover:bg-muted px-3.5 py-2 text-xs font-bold text-foreground"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Edit in Floor-Based Builder
-              </Link>
-              <button
-                type="button"
-                disabled={floorSummaryRows.length === 0}
-                onClick={() => setPdfModalScope('FLOOR_BASED')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1f363d] hover:bg-[#16272c] px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
-              >
-                <Receipt className="w-3.5 h-3.5" />
-                Export Floor-Based PDF
-              </button>
+
+            {/* Category Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {CATEGORY_FILTER_TABS.map((tab) => {
+                const count =
+                  tab.key === 'ALL'
+                    ? floorSummaryRows.length
+                    : floorSummaryRows.filter((r) => r.mainCategory === tab.key).length
+                if (tab.key !== 'ALL' && count === 0) return null
+                const active = floorCategoryFilter === tab.key
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setFloorCategoryFilter(tab.key)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1f363d] text-white shadow-xs'
+                        : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-background text-foreground'}`}>
+                      {count}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
-          <div className="rounded-xl border border-border/80 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#1f363d] text-white text-[10px] uppercase tracking-wider">
-                  <tr>
-                    <th className="py-2.5 px-3 w-12 text-center">SL</th>
-                    <th className="py-2.5 px-3 w-48">Category / Product Type</th>
-                    <th className="py-2.5 px-3">Material Description</th>
-                    <th className="py-2.5 px-3 text-center w-28">Total Qty</th>
-                    <th className="py-2.5 px-3 w-60">Floors / Rooms</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60 bg-card">
-                  {floorSummaryRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-10 text-center text-muted-foreground">
-                        No Floor-Based Requisition items have been created yet. Open the Floor-Based Builder to add room/floor materials.
-                      </td>
-                    </tr>
-                  ) : (
-                    floorSummaryRows.map((row, idx) => (
-                      <tr key={row.key} className="hover:bg-muted/30">
-                        <td className="py-2.5 px-3 text-center font-mono text-muted-foreground">
-                          {String(idx + 1).padStart(2, '0')}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-foreground">{row.productType}</td>
-                        <td className="py-2.5 px-3 font-bold text-foreground">{row.description}</td>
-                        <td className="py-2.5 px-3 text-center font-bold text-primary whitespace-nowrap">
-                          {Math.round(row.qty * 10) / 10} {row.unit}
-                        </td>
-                        <td className="py-2.5 px-3 text-[11px] text-muted-foreground">
-                          {row.sources.join(', ')}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+          {groupedFloorSections.length === 0 ? (
+            <div className="rounded-2xl border border-border/80 bg-card p-10 text-center text-xs text-muted-foreground">
+              No Floor-Based Requisition items have been created yet. Open the Floor-Based Builder to add room/floor materials.
             </div>
-          </div>
+          ) : (
+            groupedFloorSections.map((group) => (
+              <div key={group.subGroupKey} className="rounded-2xl border border-border/80 bg-card overflow-hidden shadow-xs">
+                <div className="bg-[#1f363d] text-white px-4 py-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-bold uppercase tracking-wider">
+                      {group.subGroupLabel}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 font-semibold">
+                      {group.rows.length} {group.rows.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-muted/60 text-muted-foreground text-[10px] uppercase tracking-wider border-b border-border/70">
+                      {group.isBoard ? (
+                        <tr>
+                          <th className="py-2.5 px-3 w-12 text-center">SL</th>
+                          <th className="py-2.5 px-3 w-24 text-center">Thickness</th>
+                          <th className="py-2.5 px-3 min-w-[180px]">Front Laminate</th>
+                          <th className="py-2.5 px-3 min-w-[180px]">Back Laminate</th>
+                          <th className="py-2.5 px-3 min-w-[160px]">Base Material</th>
+                          <th className="py-2.5 px-3 text-center w-28">Total Qty</th>
+                          <th className="py-2.5 px-3 min-w-[200px]">Floors / Rooms</th>
+                        </tr>
+                      ) : (
+                        <tr>
+                          <th className="py-2.5 px-3 w-12 text-center">SL</th>
+                          <th className="py-2.5 px-3 w-48">Type</th>
+                          <th className="py-2.5 px-3 min-w-[220px]">Material Description</th>
+                          <th className="py-2.5 px-3 text-center w-28">Total Qty</th>
+                          <th className="py-2.5 px-3 min-w-[200px]">Floors / Rooms</th>
+                        </tr>
+                      )}
+                    </thead>
+                    <tbody className="divide-y divide-border/60 bg-card">
+                      {group.rows.map((row, idx) => (
+                        <tr key={row.key} className="hover:bg-muted/30">
+                          <td className="py-2.5 px-3 text-center font-mono text-muted-foreground">
+                            {String(idx + 1).padStart(2, '0')}
+                          </td>
+                          {group.isBoard ? (
+                            <>
+                              <td className="py-2.5 px-3 text-center font-bold text-primary">
+                                {row.thickness || '—'}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <FinishBadgeCell value={row.frontLaminate} explicitType={row.frontLaminateType} />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <FinishBadgeCell value={row.backLaminate} explicitType={row.backLaminateType} />
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-foreground">
+                                {(row.baseMaterial || '').replace(/\s+HPL\s+Pasting$/i, '').trim() || '—'}
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="py-2.5 px-3 font-semibold text-foreground">{row.productType}</td>
+                              <td className="py-2.5 px-3 font-bold text-foreground">{row.description}</td>
+                            </>
+                          )}
+                          <td className="py-2.5 px-3 text-center font-bold text-primary whitespace-nowrap">
+                            {Math.round(row.qty * 10) / 10} {row.unit}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-muted-foreground">
+                            {row.sources.join(', ')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       )}
 
