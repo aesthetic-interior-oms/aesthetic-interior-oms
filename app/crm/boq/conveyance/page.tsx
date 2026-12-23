@@ -49,7 +49,7 @@ export default async function BoqConveyancePage() {
   const isAdmin =
     departmentNames.has('ADMIN') ||
     roleNames.some((r) => r.trim().toLowerCase() === 'admin')
-  const isBoqLeader = hasBoqLeaderRole(roleNames)
+  const isBoqLeader = hasBoqLeaderRole(roleNames, Array.from(departmentNames))
 
   // Exclusive access to BOQ Team Leader (and system Admin)
   if (!isAdmin && !isBoqLeader) {

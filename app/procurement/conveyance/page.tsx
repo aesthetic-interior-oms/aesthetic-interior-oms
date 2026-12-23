@@ -49,7 +49,7 @@ export default async function ProcurementConveyanceAuditPage() {
   const isAdmin =
     departmentNames.has('ADMIN') ||
     roleNames.some((r) => r.trim().toLowerCase() === 'admin')
-  const isLeader = hasProcurementLeaderRole(roleNames)
+  const isLeader = hasProcurementLeaderRole(roleNames, Array.from(departmentNames))
 
   if (!isAdmin && !isLeader) {
     redirect('/procurement/dashboard')

@@ -59,7 +59,7 @@ export default async function ProcurementLayout({
   }
 
   const isLeader =
-    hasProcurementLeaderRole(roleNames) ||
+    hasProcurementLeaderRole(roleNames, departmentNames) ||
     departmentNames.some((d) => d === 'ADMIN') ||
     roleNames.some((r) => r.trim().toUpperCase() === 'ADMIN')
 

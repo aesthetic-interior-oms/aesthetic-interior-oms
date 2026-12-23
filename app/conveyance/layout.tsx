@@ -28,9 +28,23 @@ function resolveDepartmentRole(deptNames: string[], roleNames: string[]): string
   ) {
     return 'Site Engineer'
   }
-  if (normRoles.includes('BOQ_TEAM_LEADER')) return 'BOQ Team Leader'
+  if (
+    normRoles.includes('BOQ_TEAM_LEADER') ||
+    normRoles.includes('BOQ_LEADER') ||
+    (normDepts.includes('BOQ') && (normRoles.includes('LEADER') || normRoles.includes('TEAM_LEADER')))
+  ) {
+    return 'BOQ Team Leader'
+  }
   if (normRoles.includes('BOQ_TEAM_MEMBER') || normDepts.includes('BOQ')) return 'BOQ Team Member'
-  if (normRoles.includes('PROCUREMENT_TEAM_LEADER')) return 'Procurement Team Leader'
+  if (
+    normRoles.includes('PROCUREMENT_TEAM_LEADER') ||
+    normRoles.includes('PROCUREMENT_LEADER') ||
+    normRoles.includes('REQUISITION_LEADER') ||
+    normRoles.includes('REQUISITION_TEAM_LEADER') ||
+    (normDepts.includes('PROCUREMENT') && (normRoles.includes('LEADER') || normRoles.includes('TEAM_LEADER')))
+  ) {
+    return 'Procurement Team Leader'
+  }
   if (normRoles.includes('PROCUREMENT_TEAM_MEMBER') || normDepts.includes('PROCUREMENT')) return 'Procurement Team Member'
   if (normRoles.includes('JR_ARCHITECT') || normDepts.includes('JR_ARCHITECTURE') || normDepts.includes('JR_ARCHITECT')) return 'Jr Architect'
   if (

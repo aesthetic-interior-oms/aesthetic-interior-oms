@@ -1598,11 +1598,17 @@ export function Sidebar({ open, onOpenChange, role }: SidebarProps) {
         if (!response.ok) return null
         const payload = (await response.json()) as {
           userRoles?: Array<{ role?: { name?: string | null } | null }>
+          userDepartments?: Array<{ department?: { name?: string | null } | null }>
         }
         if (!active) return null
         const roleNames = Array.isArray(payload?.userRoles)
           ? payload.userRoles
               .map((entry) => entry?.role?.name)
+              .filter((name): name is string => Boolean(name))
+          : []
+        const deptNames = Array.isArray(payload?.userDepartments)
+          ? payload.userDepartments
+              .map((entry) => entry?.department?.name)
               .filter((name): name is string => Boolean(name))
           : []
         if (isVisits) {
@@ -1612,10 +1618,10 @@ export function Sidebar({ open, onOpenChange, role }: SidebarProps) {
           setCanViewJrArchitectLeaderPages(hasJrArchitectureLeaderRole(roleNames))
         }
         if (isBoq) {
-          setCanViewBoqLeaderPages(hasBoqLeaderRole(roleNames))
+          setCanViewBoqLeaderPages(hasBoqLeaderRole(roleNames, deptNames))
         }
         if (isProcurement) {
-          setCanViewProcurementLeaderPages(hasProcurementLeaderRole(roleNames))
+          setCanViewProcurementLeaderPages(hasProcurementLeaderRole(roleNames, deptNames))
         }
         return null
       })

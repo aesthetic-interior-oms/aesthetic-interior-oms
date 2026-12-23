@@ -169,11 +169,20 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     requesterRoles.includes('PROJECT_CORDINATOR')
   const isRequesterRequisitionLeader =
     requesterRoles.includes('PROCUREMENT_TEAM_LEADER') ||
-    requesterRoles.includes('PROCUREMENT_LEADER')
+    requesterRoles.includes('PROCUREMENT_LEADER') ||
+    requesterRoles.includes('REQUISITION_LEADER') ||
+    requesterRoles.includes('REQUISITION_TEAM_LEADER') ||
+    (requesterDepts.includes('PROCUREMENT') &&
+      (requesterRoles.includes('LEADER') || requesterRoles.includes('TEAM_LEADER')))
+  const isRequesterBoqLeader =
+    requesterRoles.includes('BOQ_TEAM_LEADER') ||
+    requesterRoles.includes('BOQ_LEADER') ||
+    (requesterDepts.includes('BOQ') &&
+      (requesterRoles.includes('LEADER') || requesterRoles.includes('TEAM_LEADER')))
 
-  if ((isRequesterPc || isRequesterRequisitionLeader) && !isConveyanceAccounts(actor)) {
+  if ((isRequesterPc || isRequesterRequisitionLeader || isRequesterBoqLeader) && !isConveyanceAccounts(actor)) {
     return NextResponse.json(
-      { success: false, error: 'Only Accounts or Admin can review Project Coordinator or Requisition Leader conveyance requests.' },
+      { success: false, error: 'Only Accounts or Admin can review Project Coordinator, Requisition Leader, or BOQ Leader conveyance requests.' },
       { status: 403 },
     )
   }

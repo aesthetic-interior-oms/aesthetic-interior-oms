@@ -59,7 +59,7 @@ export default async function BoqLayout({
   )
 
   const roleNames = user.userRoles.map((row) => row.role.name)
-  const isBoqLeader = hasBoqLeaderRole(roleNames)
+  const isBoqLeader = hasBoqLeaderRole(roleNames, Array.from(departmentNames))
 
   if (departmentNames.has('BOQ')) {
     // BOQ Team Leader gets a distinct role string so the sidebar displays

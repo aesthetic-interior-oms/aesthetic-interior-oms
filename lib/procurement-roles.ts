@@ -12,9 +12,29 @@ function normalized(names: string[] | null | undefined): Set<string> {
   return new Set((names ?? []).map((name) => name.trim().toUpperCase().replace(/\s+/g, '_')))
 }
 
-/** Returns true when the user holds the Procurement Team Leader role. */
-export function hasProcurementLeaderRole(roleNames?: string[] | null): boolean {
-  return normalized(roleNames).has(PROCUREMENT_TEAM_LEADER_ROLE)
+/** Returns true when the user holds the Procurement / Requisition Leader role. */
+export function hasProcurementLeaderRole(
+  roleNames?: string[] | null,
+  departmentNames?: string[] | null,
+): boolean {
+  const roles = normalized(roleNames)
+  if (
+    roles.has(PROCUREMENT_TEAM_LEADER_ROLE) ||
+    roles.has('PROCUREMENT_LEADER') ||
+    roles.has('REQUISITION_LEADER') ||
+    roles.has('REQUISITION_TEAM_LEADER')
+  ) {
+    return true
+  }
+  const hasGenericLeader = roles.has('LEADER') || roles.has('TEAM_LEADER')
+  if (!hasGenericLeader || !Array.isArray(departmentNames)) return false
+  const depts = normalized(departmentNames)
+  return (
+    depts.has('PROCUREMENT') ||
+    depts.has('PROCUREMENT_DEPARTMENT') ||
+    depts.has('PROCUREMENT_SUPPLY_CHAIN') ||
+    depts.has('REQUISITION')
+  )
 }
 
 /** Returns true when the user holds the Procurement Team Member role. */

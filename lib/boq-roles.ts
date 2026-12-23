@@ -8,11 +8,21 @@ export const BOQ_TEAM_MEMBER_ROLE = 'BOQ_TEAM_MEMBER'
 
 export const BOQ_LEADERSHIP_ROLES = [BOQ_TEAM_LEADER_ROLE] as const
 
-/** Returns true when the user holds the BOQ Team Leader role. */
-export function hasBoqLeaderRole(roleNames: string[] | null | undefined): boolean {
+/** Returns true when the user holds the BOQ Team Leader role (or generic LEADER/TEAM_LEADER in BOQ department). */
+export function hasBoqLeaderRole(
+  roleNames: string[] | null | undefined,
+  departmentNames?: string[] | null,
+): boolean {
   if (!Array.isArray(roleNames) || roleNames.length === 0) return false
   const normalized = new Set(roleNames.map((r) => r.trim().toUpperCase().replace(/\s+/g, '_')))
-  return normalized.has(BOQ_TEAM_LEADER_ROLE)
+  if (normalized.has(BOQ_TEAM_LEADER_ROLE) || normalized.has('BOQ_LEADER')) {
+    return true
+  }
+  const hasGenericLeader = normalized.has('LEADER') || normalized.has('TEAM_LEADER')
+  if (!hasGenericLeader) return false
+  if (!Array.isArray(departmentNames)) return false
+  const normDepts = departmentNames.map((d) => d.trim().toUpperCase().replace(/\s+/g, '_'))
+  return normDepts.some((d) => d === 'BOQ' || d === 'BOQ_TEAM' || d === 'BOQ_DEPARTMENT')
 }
 
 /** Returns true when the user holds the BOQ Team Member role. */

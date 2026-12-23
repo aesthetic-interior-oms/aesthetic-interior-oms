@@ -3,6 +3,7 @@ import { headers } from 'next/headers'
 import prisma from '@/lib/prisma'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { hasBoqLeaderRole } from '@/lib/boq-roles'
+import { hasProcurementLeaderRole } from '@/lib/procurement-roles'
 import { verifyMobileToken } from '@/lib/mobile-auth'
 import { type ConveyanceCompanionInput } from '@/lib/conveyance-bills'
 
@@ -79,12 +80,18 @@ export function isProjectCoordinator(actor: NonNullable<Awaited<ReturnType<typeo
 
 export function isBoqTeamLeader(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
   const roles = (actor.userRoles ?? []).map((row) => row.role.name)
-  return hasBoqLeaderRole(roles)
+  const departments = (actor.userDepartments ?? [])
+    .map((row) => normalizeDepartmentName(row.department.name))
+    .filter((name): name is string => Boolean(name))
+  return hasBoqLeaderRole(roles, departments)
 }
 
 export function isRequisitionLeader(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
-  const roles = (actor.userRoles ?? []).map((row) => row.role.name.trim().toUpperCase().replace(/\s+/g, '_'))
-  return roles.includes('PROCUREMENT_TEAM_LEADER') || roles.includes('PROCUREMENT_LEADER')
+  const roles = (actor.userRoles ?? []).map((row) => row.role.name)
+  const departments = (actor.userDepartments ?? [])
+    .map((row) => normalizeDepartmentName(row.department.name))
+    .filter((name): name is string => Boolean(name))
+  return hasProcurementLeaderRole(roles, departments)
 }
 
 export function canVerifyConveyance(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
