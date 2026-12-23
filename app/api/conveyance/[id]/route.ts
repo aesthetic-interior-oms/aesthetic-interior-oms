@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
-import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isConveyanceAccounts, isProjectCoordinator, isRequisitionLeader, resolveConveyanceCompanions } from '@/lib/conveyance'
+import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isBoqTeamLeader, isConveyanceAccounts, isProcurementMemberRequester, isProjectCoordinator, isRequisitionLeader, resolveConveyanceCompanions } from '@/lib/conveyance'
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
 import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
@@ -182,7 +182,20 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
   if ((isRequesterPc || isRequesterRequisitionLeader || isRequesterBoqLeader) && !isConveyanceAccounts(actor)) {
     return NextResponse.json(
-      { success: false, error: 'Only Accounts or Admin can review Project Coordinator, Requisition Leader, or BOQ Leader conveyance requests.' },
+      { success: false, error: 'Only Accounts or Admin can review Project Coordinator, Procurement Leader, or BOQ Leader conveyance requests.' },
+      { status: 403 },
+    )
+  }
+
+  // Procurement Leader can ONLY review requests submitted by Procurement members
+  const isProcurementLeaderOnly =
+    !isConveyanceAccounts(actor) &&
+    isRequisitionLeader(actor) &&
+    !isProjectCoordinator(actor) &&
+    !isBoqTeamLeader(actor)
+  if (isProcurementLeaderOnly && !isProcurementMemberRequester(current.requester)) {
+    return NextResponse.json(
+      { success: false, error: 'Procurement Leader can only review conveyance requests submitted by Procurement members.' },
       { status: 403 },
     )
   }
@@ -229,7 +242,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const reviewerLabel = isProjectCoordinator(actor)
       ? 'PC'
       : isRequisitionLeader(actor)
-        ? 'Requisition Leader'
+        ? 'Procurement Leader'
         : isConveyanceAccounts(actor)
           ? 'Accounts'
           : 'Verifier'

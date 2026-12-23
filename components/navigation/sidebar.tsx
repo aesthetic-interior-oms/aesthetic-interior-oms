@@ -1183,7 +1183,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
         },
         {
           icon: Wallet,
-          label: 'Conveyance Verification',
+          label: 'Conveyance Audit',
           href: '/procurement/conveyance',
         },
         {
@@ -1234,8 +1234,8 @@ const navigationGroups: Record<string, NavGroup[]> = {
         },
         {
           icon: Wallet,
-          label: 'Conveyance Verification',
-          href: '/procurement/conveyance',
+          label: 'Conveyance',
+          href: '/conveyance',
         },
         {
           icon: Settings,

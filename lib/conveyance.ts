@@ -62,7 +62,13 @@ export function isConveyanceAccounts(actor: NonNullable<Awaited<ReturnType<typeo
   const departments = actor.userDepartments
     .map((row) => normalizeDepartmentName(row.department.name))
     .filter((name): name is string => Boolean(name))
-  return departments.includes('ACCOUNTS') || departments.includes('ADMIN') || departments.includes('FINANCE')
+  const roles = (actor.userRoles ?? []).map((row) => row.role.name.trim().toUpperCase().replace(/\s+/g, '_'))
+  return (
+    departments.includes('ACCOUNTS') ||
+    departments.includes('ADMIN') ||
+    departments.includes('FINANCE') ||
+    roles.includes('ADMIN')
+  )
 }
 
 export function isProjectCoordinator(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
@@ -115,6 +121,23 @@ export function isProtectedConveyanceRequester(requester: {
     normRoles.some((r) => r.includes('PROJECT_COORDINATOR') || r.includes('PROJECT_CORDINATOR'))
 
   return isPc || hasBoqLeaderRole(roles, departments) || hasProcurementLeaderRole(roles, departments)
+}
+
+export function isProcurementMemberRequester(requester: {
+  userDepartments?: Array<{ department: { name: string } }>
+  userRoles?: Array<{ role: { name: string } }>
+} | null | undefined): boolean {
+  if (!requester || isProtectedConveyanceRequester(requester)) return false
+  const departments = (requester.userDepartments ?? [])
+    .map((row) => normalizeDepartmentName(row.department.name))
+    .filter((name): name is string => Boolean(name))
+  const roles = (requester.userRoles ?? []).map((row) =>
+    row.role.name.trim().toUpperCase().replace(/[\s-]+/g, '_'),
+  )
+  return (
+    departments.includes('PROCUREMENT') ||
+    roles.some((r) => r.includes('PROCUREMENT'))
+  )
 }
 
 export function canManageConveyanceHistory(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {

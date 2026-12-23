@@ -7,6 +7,7 @@ import {
   getConveyanceActor,
   isBoqTeamLeader,
   isConveyanceAccounts,
+  isProcurementMemberRequester,
   isProjectCoordinator,
   isProtectedConveyanceRequester,
   isRequisitionLeader,
@@ -133,11 +134,23 @@ export async function GET(request: NextRequest) {
     orderBy: { createdAt: 'desc' },
   })
   const isAccountsActor = isConveyanceAccounts(actor)
+  const isProcurementLeaderOnly =
+    !isAccountsActor &&
+    isRequisitionLeader(actor) &&
+    !isProjectCoordinator(actor) &&
+    !isBoqTeamLeader(actor)
+
   const rawRequests =
     manage && !isAccountsActor
-      ? rawRequestsDb.filter(
-          (r) => r.requesterId !== actor.id && !isProtectedConveyanceRequester(r.requester),
-        )
+      ? rawRequestsDb.filter((r) => {
+          if (r.requesterId === actor.id || isProtectedConveyanceRequester(r.requester)) {
+            return false
+          }
+          if (isProcurementLeaderOnly) {
+            return isProcurementMemberRequester(r.requester)
+          }
+          return true
+        })
       : rawRequestsDb
   const [rawUsers, members, paymentAccounts] = await Promise.all([
     manage
@@ -158,7 +171,11 @@ export async function GET(request: NextRequest) {
   const users =
     manage && !isAccountsActor
       ? rawUsers
-          .filter((u) => u.id !== actor.id && !isProtectedConveyanceRequester(u))
+          .filter((u) => {
+            if (u.id === actor.id || isProtectedConveyanceRequester(u)) return false
+            if (isProcurementLeaderOnly) return isProcurementMemberRequester(u)
+            return true
+          })
           .map(({ id, fullName }) => ({ id, fullName }))
       : rawUsers.map(({ id, fullName }) => ({ id, fullName }))
 

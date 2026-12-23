@@ -58,9 +58,9 @@ export default async function ProcurementConveyanceAuditPage() {
   return (
     <div className="flex flex-col min-h-screen">
       <ConveyanceVerificationModule
-        roleTitle="Requisition Leader"
-        roleSubtitle="Review, verify, and approve or reject team conveyance expense requests."
-        departmentBadgeText="Requisition Leader"
+        roleTitle="Procurement Leader"
+        roleSubtitle="Review, verify, and approve or reject conveyance requests submitted by Procurement members."
+        departmentBadgeText="Procurement Leader"
         fullWidth
       />
     </div>
