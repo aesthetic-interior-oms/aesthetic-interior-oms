@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Clock,
   FileCheck2,
+  FileSpreadsheet,
   Hammer,
   Loader2,
   MapPin,
@@ -853,15 +854,24 @@ export function BoqAssignedTasksBoard({
                       )}
                     </div>
 
-                    <Link
-                      href={`/crm/boq/builder/${task.id}`}
-                      className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow hover:bg-primary/90 transition-colors whitespace-nowrap"
-                    >
-                      {String(task.requisitionStatus) === 'NOT_STARTED'
-                        ? 'Create Requisition'
-                        : 'Edit Requisition'}
-                      <ArrowRight className="w-4 h-4 ml-1.5" />
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`/crm/boq/total-requisition/${task.id}`}
+                        className="inline-flex items-center justify-center rounded-lg border border-[#1f363d]/30 bg-[#1f363d]/5 hover:bg-[#1f363d]/10 px-3.5 py-2 text-sm font-semibold text-foreground shadow-2xs transition-colors whitespace-nowrap"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 mr-1.5 text-emerald-600" />
+                        Total Requisition
+                      </Link>
+                      <Link
+                        href={`/crm/boq/builder/${task.id}`}
+                        className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow hover:bg-primary/90 transition-colors whitespace-nowrap"
+                      >
+                        {String(task.requisitionStatus) === 'NOT_STARTED'
+                          ? 'Create Requisition'
+                          : 'Edit Requisition'}
+                        <ArrowRight className="w-4 h-4 ml-1.5" />
+                      </Link>
+                    </div>
                   </div>
                 </div>
               )

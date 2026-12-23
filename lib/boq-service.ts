@@ -490,7 +490,10 @@ export async function getLeadRequisitionData(
       historicalItemsByLineItemId,
     }
 
-    const allRequisitions = lead.materialRequisitions.map((r) => ({
+    const floorRequisitions = lead.materialRequisitions.filter(
+      (r) => !(r.notes || '').startsWith('[SIMPLE_REQUISITION]'),
+    )
+    const allRequisitions = floorRequisitions.map((r) => ({
       id: r.id,
       requisitionNo: r.requisitionNo,
       status: r.status,
@@ -506,12 +509,12 @@ export async function getLeadRequisitionData(
     } else if (requisitionId) {
       activeRequisition = lead.materialRequisitions.find((r) => r.id === requisitionId) || null
     } else {
-      // Pick the most relevant batch:
+      // Pick the most relevant floor-based batch:
       // Prefer latest DRAFT, then SUBMITTED, then latest overall
       activeRequisition =
-        lead.materialRequisitions.find((r) => r.status === 'DRAFT') ||
-        lead.materialRequisitions.find((r) => r.status === 'SUBMITTED') ||
-        lead.materialRequisitions[0] ||
+        floorRequisitions.find((r) => r.status === 'DRAFT') ||
+        floorRequisitions.find((r) => r.status === 'SUBMITTED') ||
+        floorRequisitions[0] ||
         null
     }
 
@@ -646,6 +649,7 @@ export async function saveMaterialRequisition(input: {
   status?: RequisitionStatus
   notes?: string
   items: RequisitionItemInput[]
+  requisitionKind?: 'FLOOR_BASED' | 'SIMPLE'
 }) {
   try {
     const authResult = await requireDatabaseRoles([])
@@ -684,6 +688,11 @@ export async function saveMaterialRequisition(input: {
 
     const requisitionNo = `REQ-${Date.now().toString().slice(-6)}`
 
+    const isSimpleKind = input.requisitionKind === 'SIMPLE'
+    const normalizedNotes = isSimpleKind
+      ? `[SIMPLE_REQUISITION]${input.notes ? ` ${input.notes.replace(/^\[SIMPLE_REQUISITION\]\s*/i, '')}` : ''}`
+      : input.notes
+
     let targetRequisition = null
 
     if (input.requisitionId && !input.isNewBatch) {
@@ -691,11 +700,19 @@ export async function saveMaterialRequisition(input: {
         where: { id: input.requisitionId },
       })
     } else if (!input.isNewBatch) {
-      // Find an editable draft or rejected requisition for this lead
+      // Find an editable draft or rejected requisition for this lead matching the kind
       targetRequisition = await prisma.materialRequisition.findFirst({
         where: {
           leadId: input.leadId,
           status: { in: ['DRAFT', 'REJECTED'] },
+          ...(isSimpleKind
+            ? { notes: { startsWith: '[SIMPLE_REQUISITION]' } }
+            : {
+                OR: [
+                  { notes: null },
+                  { NOT: { notes: { startsWith: '[SIMPLE_REQUISITION]' } } },
+                ],
+              }),
         },
         orderBy: { updatedAt: 'desc' },
       })
@@ -720,7 +737,7 @@ export async function saveMaterialRequisition(input: {
             quotationDraftId: input.quotationDraftId,
             requisitionNo,
             status: input.status || 'DRAFT',
-            notes: input.notes || `Supplemental: ${input.batchTitle || 'Batch'}`,
+            notes: normalizedNotes || `Supplemental: ${input.batchTitle || 'Batch'}`,
             createdById: authResult.actorUserId,
           },
         })
@@ -732,7 +749,7 @@ export async function saveMaterialRequisition(input: {
           where: { id: targetRequisition.id },
           data: {
             status: input.status || targetRequisition.status,
-            notes: input.notes !== undefined ? input.notes : targetRequisition.notes,
+            notes: normalizedNotes !== undefined ? normalizedNotes : targetRequisition.notes,
             quotationDraftId: input.quotationDraftId || targetRequisition.quotationDraftId,
             ...(input.status === 'SUBMITTED' ? { rejectionReason: null } : {}),
           },
@@ -773,7 +790,7 @@ export async function saveMaterialRequisition(input: {
           quotationDraftId: input.quotationDraftId,
           requisitionNo,
           status: input.status || 'DRAFT',
-          notes: input.notes || input.batchTitle || null,
+          notes: normalizedNotes || input.batchTitle || null,
           createdById: authResult.actorUserId,
         },
       })
@@ -993,6 +1010,81 @@ export async function createBoqAmendment(leadId: string, changeDescription: stri
   } catch (error) {
     console.error('Error creating BOQ amendment:', error)
     return { success: false, error: 'Failed to submit amendment request.' }
+  }
+}
+
+export async function getLeadTotalRequisitionData(leadId: string) {
+  try {
+    const authResult = await requireDatabaseRoles([])
+    if (!authResult.ok) return null
+
+    const lead = await prisma.lead.findUnique({
+      where: { id: leadId },
+      include: {
+        materialRequisitions: {
+          include: {
+            items: { orderBy: { id: 'asc' } },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
+        quotationDrafts: {
+          where: { draftKey: { startsWith: 'detail' } },
+          orderBy: { updatedAt: 'desc' },
+          take: 1,
+        },
+      },
+    })
+
+    if (!lead) return null
+
+    const simpleRequisitions = lead.materialRequisitions.filter((r) =>
+      (r.notes || '').startsWith('[SIMPLE_REQUISITION]'),
+    )
+    const floorRequisitions = lead.materialRequisitions.filter(
+      (r) => !(r.notes || '').startsWith('[SIMPLE_REQUISITION]'),
+    )
+
+    const activeSimpleReq =
+      simpleRequisitions.find((r) => r.status === 'DRAFT') ||
+      simpleRequisitions[0] ||
+      null
+
+    const detailQuotation = lead.quotationDrafts[0] || null
+
+    return {
+      lead: {
+        id: lead.id,
+        name: lead.name,
+        phone: lead.phone,
+        location: lead.location,
+      },
+      detailQuotation: detailQuotation
+        ? {
+            id: detailQuotation.id,
+            content: detailQuotation.content as Record<string, unknown> | null,
+          }
+        : null,
+      simpleRequisition: activeSimpleReq
+        ? {
+            id: activeSimpleReq.id,
+            requisitionNo: activeSimpleReq.requisitionNo,
+            status: activeSimpleReq.status,
+            notes: (activeSimpleReq.notes || '').replace(/^\[SIMPLE_REQUISITION\]\s*/i, ''),
+            items: activeSimpleReq.items,
+          }
+        : null,
+      floorRequisitions: floorRequisitions.map((r) => ({
+        id: r.id,
+        requisitionNo: r.requisitionNo,
+        status: r.status,
+        notes: r.notes,
+        createdAt: r.createdAt.toISOString(),
+        items: r.items,
+      })),
+    }
+  } catch (error) {
+    console.error('Error fetching lead total requisition data:', error)
+    return null
   }
 }
 
