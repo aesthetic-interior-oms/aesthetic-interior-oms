@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
-import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isBoqTeamLeader, isConveyanceAccounts, isProcurementMemberRequester, isProjectCoordinator, isRequisitionLeader, resolveConveyanceCompanions } from '@/lib/conveyance'
+import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isBoqTeamLeader, isConveyanceAccounts, isProcurementMemberRequester, isProjectCoordinator, isRequisitionLeader, isVisitTeamLeader, isVisitTeamMemberRequester, resolveConveyanceCompanions } from '@/lib/conveyance'
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
 import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
@@ -179,10 +179,15 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     requesterRoles.includes('BOQ_LEADER') ||
     (requesterDepts.includes('BOQ') &&
       (requesterRoles.includes('LEADER') || requesterRoles.includes('TEAM_LEADER')))
+  const isRequesterVisitTeamLeader =
+    requesterRoles.includes('VISIT_TEAM_LEADER') ||
+    requesterRoles.includes('VISIT_TEAM_CO_LEADER') ||
+    (requesterDepts.includes('VISIT_TEAM') &&
+      (requesterRoles.includes('LEADER') || requesterRoles.includes('TEAM_LEADER')))
 
-  if ((isRequesterPc || isRequesterRequisitionLeader || isRequesterBoqLeader) && !isConveyanceAccounts(actor)) {
+  if ((isRequesterPc || isRequesterRequisitionLeader || isRequesterBoqLeader || isRequesterVisitTeamLeader) && !isConveyanceAccounts(actor)) {
     return NextResponse.json(
-      { success: false, error: 'Only Accounts or Admin can review Project Coordinator, Procurement Leader, or BOQ Leader conveyance requests.' },
+      { success: false, error: 'Only Accounts or Admin can review Project Coordinator, Procurement Leader, BOQ Leader, or Visit Team Leader conveyance requests.' },
       { status: 403 },
     )
   }
@@ -196,6 +201,20 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   if (isProcurementLeaderOnly && !isProcurementMemberRequester(current.requester)) {
     return NextResponse.json(
       { success: false, error: 'Procurement Leader can only review conveyance requests submitted by Procurement members.' },
+      { status: 403 },
+    )
+  }
+
+  // Visit Team Leader can ONLY review requests submitted by Visit Team members
+  const isVisitTeamLeaderOnly =
+    !isConveyanceAccounts(actor) &&
+    isVisitTeamLeader(actor) &&
+    !isProjectCoordinator(actor) &&
+    !isBoqTeamLeader(actor) &&
+    !isRequisitionLeader(actor)
+  if (isVisitTeamLeaderOnly && !isVisitTeamMemberRequester(current.requester)) {
+    return NextResponse.json(
+      { success: false, error: 'Visit Team Leader can only review conveyance requests submitted by Visit Team members.' },
       { status: 403 },
     )
   }
@@ -243,9 +262,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       ? 'PC'
       : isRequisitionLeader(actor)
         ? 'Procurement Leader'
-        : isConveyanceAccounts(actor)
-          ? 'Accounts'
-          : 'Verifier'
+        : isVisitTeamLeader(actor)
+          ? 'Visit Team Leader'
+          : isConveyanceAccounts(actor)
+            ? 'Accounts'
+            : 'Verifier'
     pcNote = `${reviewerLabel} deducted ৳${deducted.toLocaleString('en-BD', { maximumFractionDigits: 2 })} from prepared amount of ৳${originalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}.`
   }
 

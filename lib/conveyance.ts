@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { hasBoqLeaderRole } from '@/lib/boq-roles'
 import { hasProcurementLeaderRole } from '@/lib/procurement-roles'
+import { hasVisitTeamLeadershipRole } from '@/lib/visit-team-roles'
 import { verifyMobileToken } from '@/lib/mobile-auth'
 import { type ConveyanceCompanionInput } from '@/lib/conveyance-bills'
 
@@ -100,8 +101,19 @@ export function isRequisitionLeader(actor: NonNullable<Awaited<ReturnType<typeof
   return hasProcurementLeaderRole(roles, departments)
 }
 
+export function isVisitTeamLeader(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
+  const roles = (actor.userRoles ?? []).map((row) => row.role.name)
+  return hasVisitTeamLeadershipRole(roles)
+}
+
 export function canVerifyConveyance(actor: NonNullable<Awaited<ReturnType<typeof getConveyanceActor>>>) {
-  return isConveyanceAccounts(actor) || isProjectCoordinator(actor) || isBoqTeamLeader(actor) || isRequisitionLeader(actor)
+  return (
+    isConveyanceAccounts(actor) ||
+    isProjectCoordinator(actor) ||
+    isBoqTeamLeader(actor) ||
+    isRequisitionLeader(actor) ||
+    isVisitTeamLeader(actor)
+  )
 }
 
 export function isProtectedConveyanceRequester(requester: {
@@ -120,7 +132,28 @@ export function isProtectedConveyanceRequester(requester: {
     departments.includes('PROJECT_COORDINATOR') ||
     normRoles.some((r) => r.includes('PROJECT_COORDINATOR') || r.includes('PROJECT_CORDINATOR'))
 
-  return isPc || hasBoqLeaderRole(roles, departments) || hasProcurementLeaderRole(roles, departments)
+  const isVisitLeader =
+    hasVisitTeamLeadershipRole(roles) ||
+    (departments.includes('VISIT_TEAM') &&
+      (normRoles.includes('LEADER') || normRoles.includes('TEAM_LEADER')))
+
+  return (
+    isPc ||
+    hasBoqLeaderRole(roles, departments) ||
+    hasProcurementLeaderRole(roles, departments) ||
+    isVisitLeader
+  )
+}
+
+export function isVisitTeamMemberRequester(requester: {
+  userDepartments?: Array<{ department: { name: string } }>
+  userRoles?: Array<{ role: { name: string } }>
+} | null | undefined): boolean {
+  if (!requester || isProtectedConveyanceRequester(requester)) return false
+  const departments = (requester.userDepartments ?? [])
+    .map((row) => normalizeDepartmentName(row.department.name))
+    .filter((name): name is string => Boolean(name))
+  return departments.includes('VISIT_TEAM')
 }
 
 export function isProcurementMemberRequester(requester: {

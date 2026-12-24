@@ -1557,15 +1557,26 @@ export function Sidebar({ open, onOpenChange, role }: SidebarProps) {
         label: 'Settings',
         href: '/visit-team/settings',
       }
+      const conveyanceAuditItem = {
+        icon: Wallet,
+        label: 'Conveyance Audit',
+        href: '/visit-team/conveyance',
+      }
       const hasQueueItem = group.items.some(
         (item) => item.href === queueItem.href,
       )
       const hasSettingsItem = group.items.some(
         (item) => item.href === settingsItem.href,
       )
+      const hasConveyanceAuditItem = group.items.some(
+        (item) => item.href === conveyanceAuditItem.href,
+      )
       let items = group.items
       if (canViewVisitTeamQueue && !hasQueueItem) {
         items = [...items, queueItem]
+      }
+      if (canViewVisitTeamQueue && !hasConveyanceAuditItem) {
+        items = [...items, conveyanceAuditItem]
       }
       if (canViewVisitTeamQueue && !hasSettingsItem) {
         items = [...items, settingsItem]

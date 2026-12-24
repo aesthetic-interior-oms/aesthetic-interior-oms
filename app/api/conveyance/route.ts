@@ -11,6 +11,8 @@ import {
   isProjectCoordinator,
   isProtectedConveyanceRequester,
   isRequisitionLeader,
+  isVisitTeamLeader,
+  isVisitTeamMemberRequester,
   parseConveyanceRange,
   resolveConveyanceCompanions,
 } from '@/lib/conveyance'
@@ -72,6 +74,8 @@ export async function GET(request: NextRequest) {
                             'REQUISITION_TEAM_LEADER',
                             'BOQ_TEAM_LEADER',
                             'BOQ_LEADER',
+                            'VISIT_TEAM_LEADER',
+                            'VISIT_TEAM_CO_LEADER',
                             'LEADER',
                             'TEAM_LEADER',
                           ],
@@ -139,6 +143,12 @@ export async function GET(request: NextRequest) {
     isRequisitionLeader(actor) &&
     !isProjectCoordinator(actor) &&
     !isBoqTeamLeader(actor)
+  const isVisitTeamLeaderOnly =
+    !isAccountsActor &&
+    isVisitTeamLeader(actor) &&
+    !isProjectCoordinator(actor) &&
+    !isBoqTeamLeader(actor) &&
+    !isRequisitionLeader(actor)
 
   const rawRequests =
     manage && !isAccountsActor
@@ -148,6 +158,9 @@ export async function GET(request: NextRequest) {
           }
           if (isProcurementLeaderOnly) {
             return isProcurementMemberRequester(r.requester)
+          }
+          if (isVisitTeamLeaderOnly) {
+            return isVisitTeamMemberRequester(r.requester)
           }
           return true
         })
@@ -174,6 +187,7 @@ export async function GET(request: NextRequest) {
           .filter((u) => {
             if (u.id === actor.id || isProtectedConveyanceRequester(u)) return false
             if (isProcurementLeaderOnly) return isProcurementMemberRequester(u)
+            if (isVisitTeamLeaderOnly) return isVisitTeamMemberRequester(u)
             return true
           })
           .map(({ id, fullName }) => ({ id, fullName }))
@@ -374,6 +388,7 @@ export async function GET(request: NextRequest) {
       isPc: isProjectCoordinator(actor),
       isBoqLeader: isBoqTeamLeader(actor),
       isRequisitionLeader: isRequisitionLeader(actor),
+      isVisitTeamLeader: isVisitTeamLeader(actor),
       currentUserId: actor.id,
     },
     actor: {
