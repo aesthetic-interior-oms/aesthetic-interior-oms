@@ -1,5 +1,5 @@
 import { createElement as h } from 'react'
-import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer'
+import { Document, Font, Page, StyleSheet, Text, View, renderToBuffer } from '@react-pdf/renderer'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { Prisma } from '@/generated/prisma/client'
@@ -8,26 +8,157 @@ import { CONVEYANCE_MODES, takaAmountInWords } from '@/lib/conveyance-bills'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
-const styles = StyleSheet.create({ page: { padding: 20, fontSize: 7, fontFamily: 'Helvetica' }, title: { fontSize: 18, marginBottom: 6 }, sub: { color: '#555', marginBottom: 16 }, row: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#ddd', paddingVertical: 5 }, header: { backgroundColor: '#f0f2f5', fontWeight: 'bold' }, cell: { paddingHorizontal: 2 }, date: { width: '8%' }, submitted: { width: '7%' }, user: { width: '9%' }, client: { width: '10%' }, location: { width: '9%' }, route: { width: '13%' }, mode: { width: '9%' }, purpose: { width: '15%' }, amount: { width: '8%' }, status: { width: '6%' }, voucher: { width: '6%' }, total: { marginTop: 12, fontSize: 10 } })
+
+const fontRegular = `${process.cwd()}/public/fonts/NotoSansBengali-Regular.ttf`
+const fontBold = `${process.cwd()}/public/fonts/NotoSansBengali-Bold.ttf`
+
+Font.register({
+  family: 'Noto Sans Bengali',
+  fonts: [
+    { src: fontRegular },
+    { src: fontBold, fontWeight: 'bold' },
+  ],
+})
+
+Font.registerHyphenationCallback((word) => [word])
+
+const styles = StyleSheet.create({
+  page: {
+    paddingTop: 22,
+    paddingBottom: 28,
+    paddingHorizontal: 20,
+    fontSize: 7.5,
+    lineHeight: 1.35,
+    fontFamily: 'Noto Sans Bengali',
+    color: '#111827',
+  },
+  headerBlock: {
+    marginBottom: 12,
+    borderBottomWidth: 1.5,
+    borderBottomColor: '#1f2937',
+    paddingBottom: 8,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#111827',
+    marginBottom: 3,
+  },
+  sub: {
+    fontSize: 8,
+    color: '#4b5563',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    borderBottomWidth: 0.75,
+    borderBottomColor: '#e5e7eb',
+    paddingVertical: 5,
+  },
+  rowAlt: {
+    backgroundColor: '#f9fafb',
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f3f4f6',
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: '#9ca3af',
+    paddingVertical: 6,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  cell: {
+    paddingHorizontal: 4,
+    flexShrink: 0,
+  },
+  cellText: {
+    flexWrap: 'wrap',
+  },
+  subLine: {
+    fontSize: 6.8,
+    color: '#4b5563',
+    marginTop: 1.5,
+  },
+  date: { width: '7%' },
+  submitted: { width: '7%' },
+  user: { width: '9.5%' },
+  client: { width: '10.5%' },
+  location: { width: '9.5%' },
+  route: { width: '14%' },
+  mode: { width: '7%' },
+  purpose: { width: '17%' },
+  status: { width: '5.5%' },
+  voucher: { width: '6.5%' },
+  amount: { width: '6.5%', textAlign: 'right' },
+  totalBox: {
+    marginTop: 12,
+    paddingTop: 8,
+    borderTopWidth: 1.5,
+    borderTopColor: '#1f2937',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  totalLabel: {
+    fontSize: 9.5,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  footer: {
+    position: 'absolute',
+    bottom: 12,
+    left: 20,
+    right: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    fontSize: 7,
+    color: '#6b7280',
+  },
+})
+
 const modeLabels = new Map<string, string>(CONVEYANCE_MODES.map((row) => [row.value, row.label]))
 const money = (amount: number) => `BDT ${amount.toFixed(2)}`
 
 export async function GET(request: NextRequest) {
-  const actor = await getConveyanceActor()
+  const actor = await getConveyanceActor(request)
   if (!actor) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   if (!canVerifyConveyance(actor)) return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+
   const params = request.nextUrl.searchParams
   const date = parseConveyanceRange(params.get('startDate'), params.get('endDate'))
   if (!date) return NextResponse.json({ success: false, error: 'Invalid date range' }, { status: 400 })
-  const dateBy = params.get('dateBy') === 'submitted' ? 'submitted' : 'transportation'
-  const billWhere: Prisma.ConveyanceBillWhereInput = dateBy === 'submitted' ? {} : { date }
-  const where: Prisma.ConveyanceRequestWhereInput = dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }
+
+  const rawDateBy = params.get('dateBy')
+  const dateBy =
+    rawDateBy === 'submitted' || rawDateBy === 'approved' || rawDateBy === 'paid'
+      ? rawDateBy
+      : 'transportation'
+
+  const billWhere: Prisma.ConveyanceBillWhereInput =
+    dateBy === 'transportation' ? { date } : {}
+  const where: Prisma.ConveyanceRequestWhereInput =
+    dateBy === 'submitted'
+      ? { createdAt: date }
+      : dateBy === 'transportation'
+        ? { bills: { some: billWhere } }
+        : {}
+
   if (params.get('receivedBy')) where.requesterId = params.get('receivedBy')!
   const voucher = params.get('voucher')?.trim()
   if (voucher) where.voucherNo = { contains: voucher, mode: 'insensitive' }
+
   const status = params.get('status')
-  if (status && status !== 'ALL') where.status = status
-  const requests = await prisma.conveyanceRequest.findMany({
+  if (status && status !== 'ALL') {
+    where.status = status
+  } else if (dateBy === 'approved') {
+    where.status = { in: ['APPROVED', 'PAID'] }
+  } else if (dateBy === 'paid') {
+    where.status = 'PAID'
+  }
+
+  const rawRequests = await prisma.conveyanceRequest.findMany({
     where,
     include: {
       requester: { select: { fullName: true } },
@@ -36,7 +167,36 @@ export async function GET(request: NextRequest) {
     },
     orderBy: { createdAt: 'desc' },
   })
-  const bills = requests.flatMap((r) =>
+
+  let filteredRequests = rawRequests
+  if (dateBy === 'approved' || dateBy === 'paid') {
+    const ids = rawRequests.map((r) => r.id)
+    const logs = ids.length
+      ? await prisma.conveyanceAuditLog.findMany({
+          where: { requestId: { in: ids }, action: 'STATUS_CHANGED' },
+          select: { requestId: true, createdAt: true, afterData: true },
+          orderBy: { createdAt: 'asc' },
+        })
+      : []
+
+    const targetStatus = dateBy === 'approved' ? 'APPROVED' : 'PAID'
+    const dateMap = new Map<string, Date>()
+    for (const log of logs) {
+      const afterStatus =
+        log.afterData && typeof log.afterData === 'object' && 'status' in log.afterData
+          ? (log.afterData as { status?: unknown }).status
+          : null
+      if (afterStatus === targetStatus) {
+        dateMap.set(log.requestId, log.createdAt)
+      }
+    }
+    filteredRequests = rawRequests.filter((r) => {
+      const d = dateMap.get(r.id) ?? r.reviewedAt
+      return Boolean(d && d >= date.gte && d < date.lt)
+    })
+  }
+
+  const bills = filteredRequests.flatMap((r) =>
     r.bills.map((b) => ({
       ...b,
       requester: r.requester.fullName,
@@ -49,60 +209,90 @@ export async function GET(request: NextRequest) {
       voucherNo: r.voucherNo,
     })),
   )
+
   const total = bills.reduce((acc, row) => acc + row.amount, 0)
+  const rangeText = `${params.get('startDate')} to ${params.get('endDate')}`
+
   const reportDoc = h(
     Document,
     null,
     h(
       Page,
       { size: 'A4', orientation: 'landscape', style: styles.page },
-      h(Text, { style: styles.title }, 'Conveyance Bill Report'),
-      h(Text, { style: styles.sub }, `Generated on ${new Date().toISOString().slice(0, 10)} · Total ${bills.length} bills · BDT ${total.toFixed(2)} (${takaAmountInWords(total)})`),
       h(
         View,
-        { style: [styles.row, styles.header] },
-        h(Text, { style: [styles.cell, styles.date] }, 'Date'),
+        { style: styles.headerBlock },
+        h(Text, { style: styles.title }, 'Conveyance Bill Report'),
+        h(
+          Text,
+          { style: styles.sub },
+          `Generated on ${new Date().toISOString().slice(0, 10)} · Range: ${rangeText} (${dateBy}) · Total ${bills.length} bills · ${money(total)} (${takaAmountInWords(total)})`,
+        ),
+      ),
+      h(
+        View,
+        { style: styles.headerRow, fixed: true },
+        h(Text, { style: [styles.cell, styles.date] }, 'Trip Date'),
         h(Text, { style: [styles.cell, styles.submitted] }, 'Submitted'),
-        h(Text, { style: [styles.cell, styles.user] }, 'User'),
+        h(Text, { style: [styles.cell, styles.user] }, 'Employee'),
         h(Text, { style: [styles.cell, styles.client] }, 'Project Name'),
-        h(Text, { style: [styles.cell, styles.location] }, 'Client Name'),
+        h(Text, { style: [styles.cell, styles.location] }, 'Client / Location'),
         h(Text, { style: [styles.cell, styles.route] }, 'Route'),
         h(Text, { style: [styles.cell, styles.mode] }, 'Mode'),
-        h(Text, { style: [styles.cell, styles.purpose] }, 'Purpose'),
+        h(Text, { style: [styles.cell, styles.purpose] }, 'Purpose / Notes'),
         h(Text, { style: [styles.cell, styles.status] }, 'Status'),
         h(Text, { style: [styles.cell, styles.voucher] }, 'Voucher'),
         h(Text, { style: [styles.cell, styles.amount] }, 'Amount'),
       ),
-      bills.map((row) =>
+      bills.map((row, idx) =>
         h(
           View,
-          { key: row.id, style: styles.row },
-          h(Text, { style: [styles.cell, styles.date] }, row.date.toISOString().slice(0, 10)),
-          h(Text, { style: [styles.cell, styles.submitted] }, row.submittedAt),
-          h(Text, { style: [styles.cell, styles.user] }, row.requester),
-          h(Text, { style: [styles.cell, styles.client] }, row.clientName),
-          h(Text, { style: [styles.cell, styles.location] }, row.clientLocation),
-          h(Text, { style: [styles.cell, styles.route] }, `${row.from} -> ${row.to}`),
-          h(Text, { style: [styles.cell, styles.mode] }, modeLabels.get(row.mode) ?? row.mode),
+          {
+            key: row.id,
+            style: idx % 2 === 1 ? [styles.row, styles.rowAlt] : styles.row,
+            wrap: false,
+          },
+          h(Text, { style: [styles.cell, styles.date, styles.cellText] }, row.date.toISOString().slice(0, 10)),
+          h(Text, { style: [styles.cell, styles.submitted, styles.cellText] }, row.submittedAt),
+          h(Text, { style: [styles.cell, styles.user, styles.cellText] }, row.requester),
+          h(Text, { style: [styles.cell, styles.client, styles.cellText] }, row.clientName),
+          h(Text, { style: [styles.cell, styles.location, styles.cellText] }, row.clientLocation),
+          h(Text, { style: [styles.cell, styles.route, styles.cellText] }, `${row.from} -> ${row.to}`),
+          h(Text, { style: [styles.cell, styles.mode, styles.cellText] }, modeLabels.get(row.mode) ?? row.mode),
           h(
-            Text,
+            View,
             { style: [styles.cell, styles.purpose] },
-            [
-              row.purpose,
-              row.companionsText ? `With: ${row.companionsText}` : '',
-              row.note ? `Note: ${row.note}` : '',
-            ]
-              .filter(Boolean)
-              .join(' | '),
+            h(Text, { style: styles.cellText }, row.purpose || '-'),
+            row.companionsText
+              ? h(Text, { style: [styles.cellText, styles.subLine] }, `With: ${row.companionsText}`)
+              : null,
+            row.note
+              ? h(Text, { style: [styles.cellText, styles.subLine] }, `Note: ${row.note}`)
+              : null,
           ),
-          h(Text, { style: [styles.cell, styles.status] }, row.status),
-          h(Text, { style: [styles.cell, styles.voucher] }, row.voucherNo ?? '-'),
-          h(Text, { style: [styles.cell, styles.amount] }, money(row.amount)),
+          h(Text, { style: [styles.cell, styles.status, styles.cellText] }, row.status),
+          h(Text, { style: [styles.cell, styles.voucher, styles.cellText] }, row.voucherNo ?? '-'),
+          h(Text, { style: [styles.cell, styles.amount, styles.cellText] }, money(row.amount)),
         ),
       ),
-      h(Text, { style: styles.total }, `Total Amount: ${money(total)} (${takaAmountInWords(total)})`),
+      h(
+        View,
+        { style: styles.totalBox, wrap: false },
+        h(Text, { style: styles.totalLabel }, `Total (${bills.length} bills): ${takaAmountInWords(total)}`),
+        h(Text, { style: styles.totalLabel }, money(total)),
+      ),
+      h(
+        View,
+        { style: styles.footer, fixed: true },
+        h(Text, null, 'Aesthetic Interior — Conveyance Bill Report'),
+        h(Text, {
+          render: ({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) =>
+            `Page ${pageNumber} of ${totalPages}`,
+        }),
+      ),
     ),
   )
+
   const buffer = await renderToBuffer(reportDoc)
   return new NextResponse(new Uint8Array(buffer), {
     headers: {
