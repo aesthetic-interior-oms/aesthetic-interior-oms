@@ -72,13 +72,15 @@ export function parseConveyanceBills(input: unknown): { bills: ConveyanceBillInp
     const date = typeof row.date === 'string' ? row.date : ''
     const from = typeof row.from === 'string' ? row.from.trim() : ''
     const to = typeof row.to === 'string' ? row.to.trim() : ''
-    const mode = typeof row.mode === 'string' ? row.mode.trim() : ''
+    const rawMode = typeof row.mode === 'string' ? row.mode.trim().toUpperCase().replace(/[\s-]+/g, '_') : ''
+    const validModes = new Set<string>(CONVEYANCE_MODES.map((m) => m.value))
+    const mode = validModes.has(rawMode) ? rawMode : ''
     const purpose = typeof row.purpose === 'string' ? row.purpose.trim() : ''
     const amount = typeof row.amount === 'number' ? row.amount : Number(row.amount)
     const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : null
     if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return null
     if (!from || from.length > 250 || !to || to.length > 250 || !purpose || purpose.length > 500) return null
-    if (!mode || mode.length > 100 || !Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null
+    if (!mode || !Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null
     const cents = Math.round((amount + Number.EPSILON) * 100)
     if (Math.abs(cents / 100 - amount) > 0.000001) return null
     totalCents += cents
