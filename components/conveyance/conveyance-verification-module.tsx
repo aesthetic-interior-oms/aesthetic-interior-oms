@@ -1585,6 +1585,20 @@ export function ConveyanceVerificationModule({
                             </Button>
                           )}
 
+                          {req.status === 'APPROVED' && (permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isWorking}
+                              onClick={() => openActionDialog(req, 'REJECTED')}
+                              className="h-8 gap-1.5 text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
+                              title="Reject this approved conveyance request so the employee can edit and resubmit"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              <span>Reject</span>
+                            </Button>
+                          )}
+
                           {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
                             <span className="text-[11px] font-mono font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-2 py-1 rounded border border-blue-200 dark:border-blue-900">
                               Approved · Awaiting Payment
@@ -1724,7 +1738,9 @@ export function ConveyanceVerificationModule({
                   const canEditAmountCell = req.status === 'PENDING' && canAdjustApprovedAmount && !isOwnRequest
                   const canEditNoteCell =
                     (req.status === 'PENDING' && !isOwnRequest) ||
-                    (req.status === 'APPROVED' && Boolean(permissions?.canMarkPaid))
+                    (req.status === 'APPROVED' &&
+                      (Boolean(permissions?.canMarkPaid) || Boolean(permissions?.isPc)) &&
+                      !isOwnRequest)
                   const draft = getInlineDraft(req)
                   const parsedDraftAmount = parseFloat(draft.approvedAmount)
                   const isDeducted =
@@ -2019,23 +2035,40 @@ export function ConveyanceVerificationModule({
                           </>
                         )}
 
-                        {req.status === 'APPROVED' && permissions?.canMarkPaid && (
-                          <Button
-                            size="sm"
-                            disabled={isWorking}
-                            onClick={() => openActionDialog(req, 'PAID', draft.note)}
-                            className="h-8 w-full gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                          >
-                            {isWorking ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Wallet className="h-3.5 w-3.5" />
+                        {req.status === 'APPROVED' && (permissions?.canMarkPaid || ((permissions?.isAccounts || permissions?.isPc) && !isOwnRequest)) && (
+                          <div className="flex items-center gap-2 w-full">
+                            {permissions?.canMarkPaid && (
+                              <Button
+                                size="sm"
+                                disabled={isWorking}
+                                onClick={() => openActionDialog(req, 'PAID', draft.note)}
+                                className="h-8 flex-1 gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                              >
+                                {isWorking ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Wallet className="h-3.5 w-3.5" />
+                                )}
+                                <span>Mark Paid</span>
+                              </Button>
                             )}
-                            <span>Mark Paid</span>
-                          </Button>
+                            {(permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isWorking}
+                                onClick={() => openActionDialog(req, 'REJECTED', draft.note)}
+                                className="h-8 gap-1 text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
+                                title="Reject approved request"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                <span>Reject</span>
+                              </Button>
+                            )}
+                          </div>
                         )}
 
-                        {req.status === 'APPROVED' && !permissions?.canMarkPaid && (
+                        {req.status === 'APPROVED' && !permissions?.canMarkPaid && !(permissions?.isPc && !isOwnRequest) && (
                           <span className="text-[11px] text-blue-600 dark:text-blue-400 font-mono">
                             Approved · Awaiting Payment
                           </span>
@@ -2135,7 +2168,9 @@ export function ConveyanceVerificationModule({
                       const canEditAmountCell = req.status === 'PENDING' && canAdjustApprovedAmount && !isOwnRequest
                       const canEditNoteCell =
                         (req.status === 'PENDING' && !isOwnRequest) ||
-                        (req.status === 'APPROVED' && Boolean(permissions?.canMarkPaid))
+                        (req.status === 'APPROVED' &&
+                          (Boolean(permissions?.canMarkPaid) || Boolean(permissions?.isPc)) &&
+                          !isOwnRequest)
                       const draft = getInlineDraft(req)
                       const parsedDraftAmount = parseFloat(draft.approvedAmount)
                       const isDeducted =
@@ -2462,6 +2497,20 @@ export function ConveyanceVerificationModule({
                                         <Wallet className="h-3 w-3" />
                                       )}
                                       <span>Mark Paid</span>
+                                    </Button>
+                                  )}
+
+                                  {req.status === 'APPROVED' && (permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={isWorking}
+                                      onClick={() => openActionDialog(req, 'REJECTED', draft.note)}
+                                      className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                                      title="Reject approved request so employee can edit and resubmit"
+                                    >
+                                      <XCircle className="h-3 w-3" />
+                                      <span>Reject</span>
                                     </Button>
                                   )}
 

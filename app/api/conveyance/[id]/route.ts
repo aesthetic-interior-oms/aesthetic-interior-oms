@@ -227,7 +227,18 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   }
 
   if (status === 'PAID' && current.status !== 'APPROVED') return NextResponse.json({ success: false, error: 'Only approved requests can be marked paid.' }, { status: 409 })
-  if (['APPROVED', 'REJECTED'].includes(status) && current.status !== 'PENDING') return NextResponse.json({ success: false, error: 'This request has already been reviewed.' }, { status: 409 })
+  if (status === 'APPROVED' && current.status !== 'PENDING') return NextResponse.json({ success: false, error: 'This request has already been reviewed.' }, { status: 409 })
+  if (status === 'REJECTED') {
+    const canRejectApproved =
+      current.status === 'APPROVED' &&
+      (isConveyanceAccounts(actor) || isProjectCoordinator(actor))
+    if (current.status !== 'PENDING' && !canRejectApproved) {
+      return NextResponse.json(
+        { success: false, error: 'Only pending requests (or approved requests by Accounts or PC) can be rejected.' },
+        { status: 409 },
+      )
+    }
+  }
 
   let paymentDetails: ConveyancePaymentDetails | null = null
   if (status === 'PAID') {
