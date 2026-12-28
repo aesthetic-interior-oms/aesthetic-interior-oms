@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
+import { CONVEYANCE_MODES, getEffectiveConveyanceImageUrls } from '@/lib/conveyance-bills'
 import {
   ConveyanceCompanionsField,
   type ConveyanceCompanionValue,
@@ -18,7 +18,7 @@ import {
 type Bill = { id?: string; date: string; from: string; to: string; mode: string; purpose: string; amount: number | string }
 type Request = {
   id: string; requesterId: string; amount: number; clientName: string; clientLocation: string; status: string
-  voucherNo: string | null; approvedAmount: number | null; accountsNote: string | null; note: string | null; imageUrl: string | null; createdAt: string
+  voucherNo: string | null; approvedAmount: number | null; accountsNote: string | null; note: string | null; imageUrl: string | null; imageUrls?: string[]; createdAt: string
   requester: { id: string; fullName: string }; bills: Bill[]; companions?: ConveyanceCompanionValue[]
 }
 type AuditLog = {
@@ -165,7 +165,7 @@ export function ConveyanceHistoryManager() {
                 <thead><tr className="border-y bg-muted/40 text-xs uppercase text-muted-foreground"><th className="p-3">Requester</th><th className="p-3">Client / project</th><th className="p-3">Submitted</th><th className="p-3">Voucher</th><th className="p-3">Status</th><th className="p-3 text-right">Amount</th><th className="p-3 text-right">Actions</th></tr></thead>
                 <tbody>{filtered.map((request) => <tr key={request.id} className="border-b last:border-0 hover:bg-muted/20">
                   <td className="p-3 font-medium">{request.requester.fullName}<div className="text-xs text-muted-foreground">{request.bills.length} bill {request.bills.length === 1 ? 'row' : 'rows'}</div></td>
-                  <td className="p-3">{request.clientName}<div className="text-xs text-muted-foreground">{request.clientLocation}</div>{request.companions && request.companions.length > 0 && <div className="mt-1 text-xs text-muted-foreground">With: {request.companions.map((c) => c.name).join(', ')}</div>}{request.note && <div className="mt-1 max-w-64 truncate text-xs text-muted-foreground" title={request.note}>Note: {request.note}</div>}{request.imageUrl && <a href={request.imageUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary hover:underline">View attachment</a>}</td>
+                  <td className="p-3">{request.clientName}<div className="text-xs text-muted-foreground">{request.clientLocation}</div>{request.companions && request.companions.length > 0 && <div className="mt-1 text-xs text-muted-foreground">With: {request.companions.map((c) => c.name).join(', ')}</div>}{request.note && <div className="mt-1 max-w-64 truncate text-xs text-muted-foreground" title={request.note}>Note: {request.note}</div>}{(() => { const urls = getEffectiveConveyanceImageUrls(request); return urls.length > 0 ? <div className="mt-1 flex flex-wrap gap-1.5">{urls.map((url, idx) => <a key={`${url}-${idx}`} href={url} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">Image {idx + 1}</a>)}</div> : null })()}</td>
                   <td className="p-3">{new Date(request.createdAt).toLocaleDateString()}</td>
                   <td className="p-3">{request.voucherNo ?? '—'}</td>
                   <td className="p-3"><Badge className={statusColor[request.status] ?? ''} variant="outline">{request.status}</Badge></td>
@@ -200,7 +200,7 @@ export function ConveyanceHistoryManager() {
             excludeUserId={editing?.requesterId}
             disabled={working}
           />
-          {editing?.imageUrl && <a href={editing.imageUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline"><img src={editing.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
+          {editing && (() => { const urls = getEffectiveConveyanceImageUrls(editing); return urls.length > 0 ? <div className="flex flex-wrap gap-2">{urls.map((url, idx) => <a key={`${url}-${idx}`} href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded border p-1 text-xs text-primary hover:underline"><img src={url} alt={`Conveyance attachment ${idx + 1}`} className="h-12 w-16 rounded object-cover" /></a>)}</div> : null })()}
           <div className="space-y-3">
             <div className="flex items-center justify-between"><h3 className="font-semibold">Bill rows</h3><Button type="button" variant="outline" size="sm" onClick={() => setBills((rows) => [...rows, blankBill()])}><Plus className="mr-1 h-4 w-4" /> Add row</Button></div>
             {bills.map((bill, index) => <div key={`${bill.id ?? 'new'}-${index}`} className="rounded-lg border p-3">

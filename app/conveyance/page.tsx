@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
+import { CONVEYANCE_MODES, MAX_CONVEYANCE_IMAGES, getEffectiveConveyanceImageUrls } from '@/lib/conveyance-bills'
 import {
   CalendarDays,
   Loader2,
@@ -53,6 +53,7 @@ type RequestRow = {
   accountsNote: string | null
   note: string | null
   imageUrl: string | null
+  imageUrls?: string[]
   companions?: ConveyanceCompanionValue[]
   bills: BillRow[]
 }
@@ -95,8 +96,7 @@ export default function ConveyancePage() {
   const [clientName, setClientName] = useState('')
   const [clientLocation, setClientLocation] = useState('')
   const [note, setNote] = useState('')
-  const [imageUrl, setImageUrl] = useState('')
-  const [imagePreview, setImagePreview] = useState('')
+  const [imageItems, setImageItems] = useState<Array<{ url: string; preview: string; isObjectUrl: boolean }>>([])
   const [uploadingImage, setUploadingImage] = useState(false)
   const [companions, setCompanions] = useState<ConveyanceCompanionValue[]>([])
   const [members, setMembers] = useState<ConveyanceMemberOption[]>([])
@@ -113,11 +113,10 @@ export default function ConveyancePage() {
     setClientLocation('')
     setNote('')
     setCompanions([])
-    if (imagePreview && imagePreview !== imageUrl) {
-      URL.revokeObjectURL(imagePreview)
-    }
-    setImagePreview('')
-    setImageUrl('')
+    imageItems.forEach((item) => {
+      if (item.isObjectUrl) URL.revokeObjectURL(item.preview)
+    })
+    setImageItems([])
     setBills([blankBill()])
     setAmountInWords('')
   }
@@ -135,11 +134,16 @@ export default function ConveyancePage() {
     setClientLocation(row.clientLocation)
     setNote(row.note ?? '')
     setCompanions(row.companions ?? [])
-    if (imagePreview && imagePreview !== imageUrl) {
-      URL.revokeObjectURL(imagePreview)
-    }
-    setImageUrl(row.imageUrl ?? '')
-    setImagePreview(row.imageUrl ?? '')
+    imageItems.forEach((item) => {
+      if (item.isObjectUrl) URL.revokeObjectURL(item.preview)
+    })
+    setImageItems(
+      getEffectiveConveyanceImageUrls(row).map((url) => ({
+        url,
+        preview: url,
+        isObjectUrl: false,
+      })),
+    )
     setBills(
       row.bills.length > 0
         ? row.bills.map((bill) => ({
@@ -175,44 +179,76 @@ export default function ConveyancePage() {
   }
 
   const handleImageSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+    const files = Array.from(event.target.files ?? [])
     event.target.value = ''
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      toast.error('Choose a JPG, PNG, or WebP image.')
-      event.target.value = ''
-      return
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error('The image must be 10 MB or smaller.')
-      event.target.value = ''
-      return
-    }
+    if (files.length === 0) return
+
     if (!actorInfo.id) {
-      toast.error('Your account is still loading. Try selecting the image again.')
+      toast.error('Your account is still loading. Try selecting images again.')
       return
     }
 
+    const remainingSlots = MAX_CONVEYANCE_IMAGES - imageItems.length
+    if (remainingSlots <= 0) {
+      toast.error(`You can attach at most ${MAX_CONVEYANCE_IMAGES} images per request.`)
+      return
+    }
+
+    const filesToProcess = files.slice(0, remainingSlots)
+    if (files.length > remainingSlots) {
+      toast.error(`Only ${remainingSlots} more image${remainingSlots === 1 ? '' : 's'} can be added (max ${MAX_CONVEYANCE_IMAGES}).`)
+    }
+
+    const validFiles: File[] = []
+    for (const file of filesToProcess) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        toast.error(`${file.name}: Choose a JPG, PNG, or WebP image.`)
+        continue
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(`${file.name}: Each image must be 10 MB or smaller.`)
+        continue
+      }
+      validFiles.push(file)
+    }
+    if (validFiles.length === 0) return
+
     setUploadingImage(true)
-    if (imagePreview) URL.revokeObjectURL(imagePreview)
-    setImagePreview(URL.createObjectURL(file))
     try {
-      const uploaded = await uploadDirectGCSFile({ file, context: 'conveyance-request', ownerId: actorInfo.id })
-      setImageUrl(uploaded.url)
-      toast.success('Image attached to this request.')
-    } catch (error) {
-      setImageUrl('')
-      setImagePreview('')
-      toast.error(error instanceof Error ? error.message : 'Could not upload image.')
+      const uploadedItems: Array<{ url: string; preview: string; isObjectUrl: boolean }> = []
+      for (const file of validFiles) {
+        const preview = URL.createObjectURL(file)
+        try {
+          const uploaded = await uploadDirectGCSFile({
+            file,
+            context: 'conveyance-request',
+            ownerId: actorInfo.id,
+          })
+          uploadedItems.push({ url: uploaded.url, preview, isObjectUrl: true })
+        } catch (error) {
+          URL.revokeObjectURL(preview)
+          toast.error(
+            error instanceof Error ? `${file.name}: ${error.message}` : `Could not upload ${file.name}.`,
+          )
+        }
+      }
+      if (uploadedItems.length > 0) {
+        setImageItems((prev) => [...prev, ...uploadedItems].slice(0, MAX_CONVEYANCE_IMAGES))
+        toast.success(
+          `${uploadedItems.length} image${uploadedItems.length === 1 ? '' : 's'} attached to this request.`,
+        )
+      }
     } finally {
       setUploadingImage(false)
     }
   }
 
-  const removeImage = () => {
-    if (imagePreview) URL.revokeObjectURL(imagePreview)
-    setImagePreview('')
-    setImageUrl('')
+  const removeImage = (index: number) => {
+    setImageItems((prev) => {
+      const target = prev[index]
+      if (target?.isObjectUrl) URL.revokeObjectURL(target.preview)
+      return prev.filter((_, i) => i !== index)
+    })
   }
 
   // Current logged in user actor information & department
@@ -327,11 +363,13 @@ export default function ConveyancePage() {
     }
     setSaving(true)
     try {
+      const uploadedUrls = imageItems.map((item) => item.url)
       const payload = {
         clientName,
         clientLocation,
         note: note.trim() || null,
-        imageUrl: imageUrl || null,
+        imageUrl: uploadedUrls[0] ?? null,
+        imageUrls: uploadedUrls,
         companions,
         bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) }))
       }
@@ -716,14 +754,61 @@ export default function ConveyancePage() {
                     />
                   </label>
                   <div className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-zinc-300">
-                    <span>Supporting Image <span className="font-normal normal-case tracking-normal text-slate-400">(Optional · JPG, PNG, WebP up to 10 MB)</span></span>
-                    <div className="flex min-h-24 flex-wrap items-center gap-3 rounded-md border border-dashed border-slate-300 bg-white/70 p-3 dark:border-zinc-700 dark:bg-zinc-900/50">
-                      {imagePreview ? <img src={imagePreview} alt="Conveyance attachment preview" className="h-20 w-28 rounded border object-cover" /> : <Image className="h-8 w-8 text-slate-400" />}
-                      <div className="flex flex-col items-start gap-2">
-                        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void handleImageSelect(event)} disabled={uploadingImage} className="max-w-full text-xs font-normal normal-case tracking-normal file:mr-2 file:rounded file:border-0 file:bg-slate-100 file:px-2 file:py-1 file:text-xs dark:file:bg-zinc-800" />
-                        {uploadingImage ? <span className="inline-flex items-center gap-1 text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Uploading…</span> : imageUrl ? <span className="text-emerald-700 dark:text-emerald-400">Image attached</span> : null}
-                        {imagePreview && <button type="button" onClick={removeImage} disabled={uploadingImage} className="text-rose-600 hover:underline">Remove image</button>}
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        Supporting Images{' '}
+                        <span className="font-normal normal-case tracking-normal text-slate-400">
+                          (Optional · up to {MAX_CONVEYANCE_IMAGES} images · JPG, PNG, WebP up to 10 MB each)
+                        </span>
+                      </span>
+                      <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-zinc-400">
+                        {imageItems.length}/{MAX_CONVEYANCE_IMAGES}
+                      </span>
+                    </div>
+                    <div className="flex min-h-24 flex-col gap-3 rounded-md border border-dashed border-slate-300 bg-white/70 p-3 dark:border-zinc-700 dark:bg-zinc-900/50">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {imageItems.length === 0 && <Image className="h-8 w-8 text-slate-400" />}
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={(event) => void handleImageSelect(event)}
+                          disabled={uploadingImage || imageItems.length >= MAX_CONVEYANCE_IMAGES}
+                          className="max-w-full text-xs font-normal normal-case tracking-normal file:mr-2 file:rounded file:border-0 file:bg-slate-100 file:px-2 file:py-1 file:text-xs disabled:opacity-50 dark:file:bg-zinc-800"
+                        />
+                        {uploadingImage && (
+                          <span className="inline-flex items-center gap-1 text-slate-500">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Uploading…
+                          </span>
+                        )}
                       </div>
+                      {imageItems.length > 0 && (
+                        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                          {imageItems.map((item, idx) => (
+                            <div
+                              key={`${item.url}-${idx}`}
+                              className="group relative overflow-hidden rounded border border-slate-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
+                            >
+                              <a href={item.url} target="_blank" rel="noreferrer" className="block">
+                                <img
+                                  src={item.preview}
+                                  alt={`Conveyance attachment ${idx + 1}`}
+                                  className="h-16 w-full object-cover"
+                                />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => removeImage(idx)}
+                                disabled={uploadingImage}
+                                aria-label={`Remove image ${idx + 1}`}
+                                className="absolute right-1 top-1 rounded-full bg-rose-600/90 p-0.5 text-white shadow hover:bg-rose-700"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1354,7 +1439,35 @@ export default function ConveyancePage() {
                     </div>
                   )}
                   {row.note && <div className="rounded border border-slate-200 bg-white/70 p-2 text-xs text-slate-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200"><strong className="mr-1">Narration:</strong>{row.note}</div>}
-                  {row.imageUrl && <a href={row.imageUrl} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-2 rounded border border-slate-200 bg-white/70 p-2 text-xs text-blue-700 hover:underline dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-blue-300"><img src={row.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>}
+                  {(() => {
+                    const urls = getEffectiveConveyanceImageUrls(row)
+                    if (urls.length === 0) return null
+                    return (
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                          Attached Images ({urls.length})
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {urls.map((url, idx) => (
+                            <a
+                              key={`${url}-${idx}`}
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white/70 p-1 text-xs text-blue-700 hover:underline dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-blue-300"
+                              title={`View attachment ${idx + 1}`}
+                            >
+                              <img
+                                src={url}
+                                alt={`Conveyance attachment ${idx + 1}`}
+                                className="h-12 w-16 rounded object-cover"
+                              />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                   {/* PC Deduction note — shown to SE when their amount was adjusted */}
                   {(row.status === 'APPROVED' || row.status === 'PAID') && row.approvedAmount != null && row.approvedAmount < row.amount && (

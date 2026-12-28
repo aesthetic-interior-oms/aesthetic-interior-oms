@@ -16,7 +16,7 @@ import {
   parseConveyanceRange,
   resolveConveyanceCompanions,
 } from '@/lib/conveyance'
-import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
+import { getEffectiveConveyanceImageUrls, parseConveyanceBills, parseConveyanceCompanions, parseConveyanceImageUrls, takaAmountInWords } from '@/lib/conveyance-bills'
 import { extractPaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
 import { matchLinkedSiteWorkForConveyance } from '@/lib/conveyance-project-clients'
@@ -251,8 +251,11 @@ export async function GET(request: NextRequest) {
       dates?.approvedByName ?? (isApprovedOrPaid ? row.reviewedBy?.fullName ?? null : null)
     const paidAt =
       dates?.paidAt ?? (row.status === 'PAID' ? row.reviewedAt : null)
+    const effectiveImageUrls = getEffectiveConveyanceImageUrls(row)
     return {
       ...row,
+      imageUrl: effectiveImageUrls[0] ?? null,
+      imageUrls: effectiveImageUrls,
       approvedAt,
       approvedByName,
       paidAt,
@@ -286,6 +289,7 @@ export async function GET(request: NextRequest) {
     clientLocation: row.clientLocation,
     note: row.note,
     imageUrl: row.imageUrl,
+    imageUrls: row.imageUrls,
     companions: row.companions,
     submittedAt:
       dateBy === 'approved'
@@ -418,9 +422,13 @@ export async function POST(request: NextRequest) {
   const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : ''
   const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : ''
   const note = typeof body?.note === 'string' ? body.note.trim() : ''
-  const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : ''
-  if (!clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsed || !parsedCompanions || note.length > 1000 || imageUrl.length > 2000 || (imageUrl && !isGCSUploadUrl(imageUrl, `conveyance-requests/${actor.id}`))) {
-    return NextResponse.json({ success: false, error: 'Complete the project and client details, valid bill rows, and attach an image uploaded to this conveyance request if provided.' }, { status: 400 })
+  const parsedImageUrls = parseConveyanceImageUrls(
+    body?.imageUrls,
+    body?.imageUrl,
+    (url) => isGCSUploadUrl(url, `conveyance-requests/${actor.id}`),
+  )
+  if (!clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsed || !parsedCompanions || note.length > 1000 || !parsedImageUrls) {
+    return NextResponse.json({ success: false, error: 'Complete the project and client details, valid bill rows, and attach up to 15 uploaded conveyance images if provided.' }, { status: 400 })
   }
   const resolvedCompanions = await resolveConveyanceCompanions(parsedCompanions, actor.id)
   if (!resolvedCompanions) {
@@ -431,7 +439,8 @@ export async function POST(request: NextRequest) {
       requesterId: actor.id,
       amount: parsed.total,
       note: note || null,
-      imageUrl: imageUrl || null,
+      imageUrl: parsedImageUrls[0] ?? null,
+      imageUrls: parsedImageUrls,
       clientName,
       clientLocation,
       bills: { create: parsed.bills.map((bill) => ({ date: new Date(`${bill.date}T00:00:00.000Z`), from: bill.from, to: bill.to, mode: bill.mode, purpose: bill.purpose, amount: bill.amount })) },

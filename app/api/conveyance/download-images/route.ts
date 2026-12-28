@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { canVerifyConveyance, getConveyanceActor } from '@/lib/conveyance'
+import { getEffectiveConveyanceImageUrls } from '@/lib/conveyance-bills'
 import { downloadFromGCSUrl } from '@/lib/gcs-storage'
 import { buildZipBuffer, type ZipEntryInput } from '@/lib/zip-builder'
 
@@ -55,20 +56,29 @@ export async function POST(request: NextRequest) {
   const rows = await prisma.conveyanceRequest.findMany({
     where: {
       id: { in: ids },
-      imageUrl: { not: null },
+      OR: [
+        { imageUrl: { not: null } },
+        { imageUrls: { isEmpty: false } },
+      ],
     },
     select: {
       id: true,
       voucherNo: true,
       imageUrl: true,
+      imageUrls: true,
       createdAt: true,
       requester: { select: { fullName: true } },
     },
     orderBy: { createdAt: 'desc' },
   })
 
-  const withImages = rows.filter((r) => Boolean(r.imageUrl && r.imageUrl.trim()))
-  if (withImages.length === 0) {
+  const imageJobs = rows.flatMap((row) =>
+    getEffectiveConveyanceImageUrls(row).map((url) => ({
+      row,
+      imageUrl: url,
+    })),
+  )
+  if (imageJobs.length === 0) {
     return NextResponse.json(
       { success: false, error: 'None of the selected conveyance requests have an attached image.' },
       { status: 404 },
@@ -77,8 +87,7 @@ export async function POST(request: NextRequest) {
 
   const usedNames = new Set<string>()
   const downloaded = await Promise.all(
-    withImages.map(async (row) => {
-      const imageUrl = row.imageUrl!.trim()
+    imageJobs.map(async ({ row, imageUrl }) => {
       try {
         let buffer: Buffer
         let contentType: string | undefined

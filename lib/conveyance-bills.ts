@@ -1,3 +1,61 @@
+export const MAX_CONVEYANCE_IMAGES = 15
+
+export function getEffectiveConveyanceImageUrls(row: {
+  imageUrls?: unknown
+  imageUrl?: unknown
+}): string[] {
+  const urls: string[] = []
+  const seen = new Set<string>()
+  const add = (value: unknown) => {
+    if (typeof value !== 'string') return
+    const trimmed = value.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    urls.push(trimmed)
+  }
+  if (Array.isArray(row.imageUrls)) {
+    for (const item of row.imageUrls) add(item)
+  }
+  add(row.imageUrl)
+  return urls.slice(0, MAX_CONVEYANCE_IMAGES)
+}
+
+export function parseConveyanceImageUrls(
+  rawImageUrls: unknown,
+  rawLegacyImageUrl: unknown,
+  isValidUrl: (url: string) => boolean,
+): string[] | null {
+  const hasArray = rawImageUrls !== undefined && rawImageUrls !== null
+  if (hasArray && !Array.isArray(rawImageUrls)) return null
+
+  const candidates: string[] = []
+  const seen = new Set<string>()
+
+  const pushCandidate = (value: unknown): boolean => {
+    if (typeof value !== 'string') return false
+    const trimmed = value.trim()
+    if (!trimmed) return true
+    if (trimmed.length > 2000 || !isValidUrl(trimmed)) return false
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed)
+      candidates.push(trimmed)
+    }
+    return true
+  }
+
+  if (hasArray) {
+    for (const item of rawImageUrls as unknown[]) {
+      if (!pushCandidate(item)) return null
+    }
+  }
+  if (typeof rawLegacyImageUrl === 'string' && rawLegacyImageUrl.trim()) {
+    if (!pushCandidate(rawLegacyImageUrl)) return null
+  }
+
+  if (candidates.length > MAX_CONVEYANCE_IMAGES) return null
+  return candidates
+}
+
 export const CONVEYANCE_MODES = [
   { value: 'WALKING', label: 'Walking' },
   { value: 'RICKSHAW', label: 'Rickshaw' },

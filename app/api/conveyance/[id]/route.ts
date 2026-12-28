@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { NotificationType, Prisma } from '@/generated/prisma/client'
 import prisma from '@/lib/prisma'
 import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, isBoqTeamLeader, isConveyanceAccounts, isProcurementMemberRequester, isProjectCoordinator, isRequisitionLeader, isVisitTeamLeader, isVisitTeamMemberRequester, resolveConveyanceCompanions } from '@/lib/conveyance'
-import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
+import { getEffectiveConveyanceImageUrls, parseConveyanceBills, parseConveyanceCompanions, parseConveyanceImageUrls, takaAmountInWords } from '@/lib/conveyance-bills'
 import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
 import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
@@ -120,10 +120,17 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : current.clientName ?? ''
     const clientLocation = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : current.clientLocation ?? ''
     const note = typeof body?.note === 'string' ? body.note.trim() : body?.note === null ? '' : current.note ?? ''
-    const imageUrl = typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : body?.imageUrl === null ? null : current.imageUrl
-    if (!parsed || !parsedCompanions || note.length > 1000 || !clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || (imageUrl && (imageUrl.length > 2000 || !isGCSUploadUrl(imageUrl, 'conveyance-requests')))) {
+    const hasImagesField = body?.imageUrls !== undefined || body?.imageUrl !== undefined
+    const parsedImageUrls = hasImagesField
+      ? parseConveyanceImageUrls(
+          body?.imageUrls,
+          body?.imageUrl,
+          (url) => isGCSUploadUrl(url, 'conveyance-requests'),
+        )
+      : getEffectiveConveyanceImageUrls(current)
+    if (!parsed || !parsedCompanions || note.length > 1000 || !clientName || clientName.length > 250 || !clientLocation || clientLocation.length > 500 || !parsedImageUrls) {
       return NextResponse.json(
-        { success: false, error: 'Complete the project and client details, valid bill rows, and use an uploaded conveyance image if provided.' },
+        { success: false, error: 'Complete the project and client details, valid bill rows, and attach up to 15 uploaded conveyance images if provided.' },
         { status: 400 },
       )
     }
@@ -144,7 +151,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
           clientName,
           clientLocation,
           note: note || null,
-          imageUrl,
+          imageUrl: parsedImageUrls[0] ?? null,
+          imageUrls: parsedImageUrls,
           amount: parsed.total,
           ...(isResubmittingRejected
             ? {

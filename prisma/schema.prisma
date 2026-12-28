@@ -1006,6 +1006,7 @@ model ConveyanceRequest {
   clientLocation String
   note           String?
   imageUrl       String?
+  imageUrls      String[] @default([])
   status         String   @default("PENDING")
   voucherNo      String?  @unique
   approvedAmount Float?

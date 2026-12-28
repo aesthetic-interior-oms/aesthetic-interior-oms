@@ -19,7 +19,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { DateRangePicker } from '@/components/ui/date-range-picker'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
+import { CONVEYANCE_MODES, getEffectiveConveyanceImageUrls } from '@/lib/conveyance-bills'
 import type { ConveyanceProjectClientItem } from '@/lib/conveyance-project-clients'
 import {
   EMPTY_PAYMENT_ACCOUNTS_CONFIG,
@@ -104,6 +104,7 @@ type ConveyanceBill = {
   reviewedBy: { fullName: string } | null
   note: string | null
   imageUrl: string | null
+  imageUrls?: string[]
   companions?: Array<{ id?: string; userId: string | null; name: string }>
 }
 
@@ -134,6 +135,7 @@ type ConveyanceRow = {
   accountsNote: string | null
   note: string | null
   imageUrl: string | null
+  imageUrls?: string[]
   companions?: Array<{ id?: string; userId: string | null; name: string }>
   bills: Array<{
     id: string
@@ -695,19 +697,21 @@ export function ConveyanceVerificationModule({
     }
   }
 
-  const buildImageDownloadUrl = (req: ConveyanceRow) => {
-    if (!req.imageUrl) return ''
+  const buildImageDownloadUrl = (req: ConveyanceRow, targetUrl?: string, index?: number) => {
+    const rawUrl = targetUrl || req.imageUrl
+    if (!rawUrl) return ''
     const voucher = (req.voucherNo || `CHQ-${req.id.slice(-6).toUpperCase()}`).replace(/[^a-zA-Z0-9._-]+/g, '_')
     const employee = (req.requester.fullName || 'Employee').replace(/[^a-zA-Z0-9._-]+/g, '_')
     let ext = 'jpg'
     try {
-      const match = new URL(req.imageUrl).pathname.match(/\.([a-zA-Z0-9]{2,5})$/)
+      const match = new URL(rawUrl).pathname.match(/\.([a-zA-Z0-9]{2,5})$/)
       if (match) ext = match[1].toLowerCase()
     } catch {
       // keep default jpg
     }
-    const fileName = `${voucher}_${employee}.${ext}`
-    return `/api/gcs/download?url=${encodeURIComponent(req.imageUrl)}&fileName=${encodeURIComponent(fileName)}`
+    const suffix = typeof index === 'number' && index > 0 ? `_${index + 1}` : ''
+    const fileName = `${voucher}_${employee}${suffix}.${ext}`
+    return `/api/gcs/download?url=${encodeURIComponent(rawUrl)}&fileName=${encodeURIComponent(fileName)}`
   }
 
   const rawRequests = payload?.requests ?? []
@@ -886,10 +890,10 @@ export function ConveyanceVerificationModule({
     const selectedSet = new Set(selectedIds)
     const selectedWithImages =
       selectedIds.length > 0
-        ? filteredRequests.filter((r) => selectedSet.has(r.id) && Boolean(r.imageUrl))
+        ? filteredRequests.filter((r) => selectedSet.has(r.id) && getEffectiveConveyanceImageUrls(r).length > 0)
         : []
     if (selectedWithImages.length > 0) return selectedWithImages
-    return filteredRequests.filter((r) => Boolean(r.imageUrl))
+    return filteredRequests.filter((r) => getEffectiveConveyanceImageUrls(r).length > 0)
   }, [filteredRequests, selectedIds])
 
   const downloadAllImages = async () => {
@@ -1718,15 +1722,29 @@ export function ConveyanceVerificationModule({
                         </div>
                       )}
                       {req.note && <div className="rounded border bg-muted/30 px-3 py-2 text-xs"><strong>Requester narration:</strong> {req.note}</div>}
-                      {req.imageUrl && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a href={req.imageUrl} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-2 rounded border bg-background px-2 py-1.5 text-xs text-primary hover:underline"><img src={req.imageUrl} alt="Conveyance attachment" className="h-12 w-16 rounded object-cover" />View attached image</a>
-                          <a href={buildImageDownloadUrl(req)} download className="inline-flex items-center gap-1 rounded border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted">
-                            <Download className="h-3.5 w-3.5" />
-                            <span>Download</span>
-                          </a>
-                        </div>
-                      )}
+                      {(() => {
+                        const urls = getEffectiveConveyanceImageUrls(req)
+                        if (urls.length === 0) return null
+                        return (
+                          <div className="space-y-1.5">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                              Attached Images ({urls.length})
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              {urls.map((url, idx) => (
+                                <div key={`${url}-${idx}`} className="inline-flex items-center gap-1.5 rounded border bg-background p-1.5">
+                                  <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline">
+                                    <img src={url} alt={`Conveyance attachment ${idx + 1}`} className="h-12 w-16 rounded object-cover" />
+                                  </a>
+                                  <a href={buildImageDownloadUrl(req, url, idx)} download className="inline-flex items-center gap-1 rounded border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted" title={`Download image ${idx + 1}`}>
+                                    <Download className="h-3 w-3" />
+                                  </a>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })()}
 
                       {/* Transit Leg Slips */}
                       <div className="space-y-1.5 pt-1">
@@ -2110,31 +2128,24 @@ export function ConveyanceVerificationModule({
                           <span className="font-semibold">Note:</span> {req.note}
                         </p>
                       )}
-                      {req.imageUrl && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href={req.imageUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-2 rounded border bg-background px-2 py-1 text-[11px] text-primary hover:underline"
-                          >
-                            <img
-                              src={req.imageUrl}
-                              alt="Receipt"
-                              className="h-8 w-12 rounded object-cover"
-                            />
-                            <span>View</span>
-                          </a>
-                          <a
-                            href={buildImageDownloadUrl(req)}
-                            download
-                            className="inline-flex items-center gap-1 rounded border bg-background px-2 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted"
-                          >
-                            <Download className="h-3 w-3" />
-                            <span>Download</span>
-                          </a>
-                        </div>
-                      )}
+                      {(() => {
+                        const urls = getEffectiveConveyanceImageUrls(req)
+                        if (urls.length === 0) return null
+                        return (
+                          <div className="flex flex-wrap gap-1.5">
+                            {urls.map((url, idx) => (
+                              <div key={`${url}-${idx}`} className="inline-flex items-center gap-1 rounded border bg-background p-1">
+                                <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline">
+                                  <img src={url} alt={`Receipt ${idx + 1}`} className="h-8 w-12 rounded object-cover" />
+                                </a>
+                                <a href={buildImageDownloadUrl(req, url, idx)} download className="inline-flex items-center rounded border bg-background p-1 text-[11px] text-foreground hover:bg-muted" title={`Download image ${idx + 1}`}>
+                                  <Download className="h-3 w-3" />
+                                </a>
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      })()}
 
                       {/* Amounts & Inline Reviewer Inputs */}
                       <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/20 p-2">
@@ -2615,35 +2626,43 @@ export function ConveyanceVerificationModule({
                             )}
                             {visibleColumnSet.has('image') && (
                               <td className="border border-slate-300 dark:border-zinc-700 py-1.5 px-2 text-center">
-                                {req.imageUrl ? (
-                                  <div className="inline-flex flex-col items-center gap-1">
-                                    <a
-                                      href={req.imageUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex flex-col items-center gap-0.5 text-[10px] text-primary hover:underline"
-                                      title="Open attached image"
-                                    >
-                                      <img
-                                        src={req.imageUrl}
-                                        alt="Receipt"
-                                        className="h-8 w-12 rounded border object-cover"
-                                      />
-                                      <span>View</span>
-                                    </a>
-                                    <a
-                                      href={buildImageDownloadUrl(req)}
-                                      download
-                                      className="inline-flex items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-muted"
-                                      title="Download image"
-                                    >
-                                      <Download className="h-2.5 w-2.5" />
-                                      <span>Download</span>
-                                    </a>
-                                  </div>
-                                ) : (
-                                  <span className="text-muted-foreground/50">—</span>
-                                )}
+                                {(() => {
+                                  const urls = getEffectiveConveyanceImageUrls(req)
+                                  if (urls.length === 0) {
+                                    return <span className="text-muted-foreground/50">—</span>
+                                  }
+                                  return (
+                                    <div className="inline-flex flex-col items-center gap-1">
+                                      <a
+                                        href={urls[0]}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="relative inline-flex flex-col items-center gap-0.5 text-[10px] text-primary hover:underline"
+                                        title={`Open attached image${urls.length > 1 ? ` (1 of ${urls.length})` : ''}`}
+                                      >
+                                        <img
+                                          src={urls[0]}
+                                          alt="Receipt"
+                                          className="h-8 w-12 rounded border object-cover"
+                                        />
+                                        {urls.length > 1 && (
+                                          <span className="rounded bg-slate-900/80 px-1 text-[9px] font-bold text-white">
+                                            +{urls.length - 1} more
+                                          </span>
+                                        )}
+                                      </a>
+                                      <a
+                                        href={buildImageDownloadUrl(req, urls[0], 0)}
+                                        download
+                                        className="inline-flex items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-muted"
+                                        title="Download first image"
+                                      >
+                                        <Download className="h-2.5 w-2.5" />
+                                        <span>Download</span>
+                                      </a>
+                                    </div>
+                                  )
+                                })()}
                               </td>
                             )}
                             {visibleColumnSet.has('slips') && (
@@ -2911,15 +2930,24 @@ export function ConveyanceVerificationModule({
                                   </div>
                                 )}
                                 {req.note && <div className="rounded bg-muted/40 p-2 text-xs"><strong>Requester narration:</strong> {req.note}</div>}
-                                {req.imageUrl && (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <a href={req.imageUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs text-primary hover:underline"><img src={req.imageUrl} alt="Conveyance attachment" className="h-10 w-14 rounded object-cover" />View attached image</a>
-                                    <a href={buildImageDownloadUrl(req)} download className="inline-flex items-center gap-1 rounded border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted">
-                                      <Download className="h-3 w-3" />
-                                      <span>Download</span>
-                                    </a>
-                                  </div>
-                                )}
+                                {(() => {
+                                  const urls = getEffectiveConveyanceImageUrls(req)
+                                  if (urls.length === 0) return null
+                                  return (
+                                    <div className="flex flex-wrap gap-2">
+                                      {urls.map((url, idx) => (
+                                        <div key={`${url}-${idx}`} className="inline-flex items-center gap-1.5 rounded border bg-background p-1">
+                                          <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                                            <img src={url} alt={`Conveyance attachment ${idx + 1}`} className="h-10 w-14 rounded object-cover" />
+                                          </a>
+                                          <a href={buildImageDownloadUrl(req, url, idx)} download className="inline-flex items-center gap-1 rounded border bg-background px-1.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted" title={`Download image ${idx + 1}`}>
+                                            <Download className="h-3 w-3" />
+                                          </a>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )
+                                })()}
                                 {/* Prepared vs Approved summary in list expanded row */}
                                 {(req.status === 'APPROVED' || req.status === 'PAID') && req.approvedAmount != null && (
                                   <div className={`text-[11px] p-2 rounded border flex flex-wrap items-center gap-3 ${
@@ -3221,31 +3249,38 @@ export function ConveyanceVerificationModule({
                   <span className="text-foreground">{reviewDialog.request.note}</span>
                 </div>
               )}
-              {reviewDialog.request.imageUrl && (
-                <div className="border-t pt-1.5 flex flex-wrap items-center justify-between gap-2">
-                  <a
-                    href={reviewDialog.request.imageUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 text-primary hover:underline"
-                  >
-                    <img
-                      src={reviewDialog.request.imageUrl}
-                      alt="Conveyance attachment"
-                      className="h-10 w-14 rounded border object-cover"
-                    />
-                    <span>View attached image</span>
-                  </a>
-                  <a
-                    href={buildImageDownloadUrl(reviewDialog.request)}
-                    download
-                    className="inline-flex items-center gap-1 rounded border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
-                  >
-                    <Download className="h-3 w-3" />
-                    <span>Download</span>
-                  </a>
-                </div>
-              )}
+              {(() => {
+                const urls = getEffectiveConveyanceImageUrls(reviewDialog.request)
+                if (urls.length === 0) return null
+                return (
+                  <div className="border-t pt-1.5 space-y-1.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      Attached images ({urls.length})
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {urls.map((url, idx) => (
+                        <div key={`${url}-${idx}`} className="inline-flex items-center gap-1 rounded border bg-background p-1">
+                          <a href={url} target="_blank" rel="noreferrer">
+                            <img
+                              src={url}
+                              alt={`Conveyance attachment ${idx + 1}`}
+                              className="h-10 w-14 rounded border object-cover"
+                            />
+                          </a>
+                          <a
+                            href={buildImageDownloadUrl(reviewDialog.request!, url, idx)}
+                            download
+                            className="inline-flex items-center rounded border bg-background p-1 text-[11px] text-foreground hover:bg-muted"
+                            title={`Download image ${idx + 1}`}
+                          >
+                            <Download className="h-3 w-3" />
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
             </div>
           )}
 
