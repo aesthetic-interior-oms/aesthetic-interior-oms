@@ -294,8 +294,11 @@ export function ConveyanceVerificationModule({
   })
   const [receivedBy, setReceivedBy] = useState('ALL')
   const [voucher, setVoucher] = useState('')
+  const [debouncedVoucher, setDebouncedVoucher] = useState('')
   const [status, setStatus] = useState(initialStatus)
   const [searchQuery, setSearchQuery] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number>(50)
   const [projectFilter, setProjectFilter] = useState<string>('ALL')
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
   const [projectFilterQuery, setProjectFilterQuery] = useState('')
@@ -422,6 +425,13 @@ export function ConveyanceVerificationModule({
     approvedAmount: '',
   })
 
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      setDebouncedVoucher(voucher)
+    }, 350)
+    return () => window.clearTimeout(handle)
+  }, [voucher])
+
   const params = useMemo(
     () =>
       new URLSearchParams({
@@ -431,9 +441,9 @@ export function ConveyanceVerificationModule({
         dateBy: dateFilterBy,
         status,
         ...(receivedBy !== 'ALL' ? { receivedBy } : {}),
-        ...(voucher.trim() ? { voucher: voucher.trim() } : {}),
+        ...(debouncedVoucher.trim() ? { voucher: debouncedVoucher.trim() } : {}),
       }),
-    [range, dateFilterBy, receivedBy, voucher, status],
+    [range, dateFilterBy, receivedBy, debouncedVoucher, status],
   )
 
   const load = useCallback(async () => {
@@ -880,6 +890,23 @@ export function ConveyanceVerificationModule({
     isMatchedToProjectList,
     searchQuery,
   ])
+
+  const totalPages = useMemo(() => {
+    if (pageSize <= 0) return 1
+    return Math.max(1, Math.ceil(filteredRequests.length / pageSize))
+  }, [filteredRequests.length, pageSize])
+
+  const safePage = Math.min(currentPage, totalPages)
+
+  const paginatedRequests = useMemo(() => {
+    if (pageSize <= 0) return filteredRequests
+    const start = (safePage - 1) * pageSize
+    return filteredRequests.slice(start, start + pageSize)
+  }, [filteredRequests, pageSize, safePage])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [status, searchQuery, projectFilter, range.start, range.end, dateFilterBy, receivedBy, debouncedVoucher, pageSize])
 
   // Count pending items
   const pendingCount = useMemo(() => {
@@ -1505,7 +1532,7 @@ export function ConveyanceVerificationModule({
             /* CHEQUE BOOK CARD VIEW (1 Card per Row)                   */
             /* ======================================================== */
             <div className="grid grid-cols-1 gap-6">
-              {filteredRequests.map((req) => {
+              {paginatedRequests.map((req) => {
                 const isWorking = workingId === req.id
                 const isOwnRequest =
                   req.requesterId === permissions?.currentUserId &&
@@ -2027,7 +2054,7 @@ export function ConveyanceVerificationModule({
 
               {/* Mobile / Small Device Card List */}
               <div className="space-y-3 md:hidden">
-                {filteredRequests.map((req, rowIndex) => {
+                {paginatedRequests.map((req, rowIndex) => {
                   const isWorking = workingId === req.id
                   const isOwnRequest =
                     req.requesterId === permissions?.currentUserId &&
@@ -2450,7 +2477,7 @@ export function ConveyanceVerificationModule({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRequests.map((req, rowIndex) => {
+                    {paginatedRequests.map((req, rowIndex) => {
                       const isWorking = workingId === req.id
                       const isOwnRequest =
                         req.requesterId === permissions?.currentUserId &&
@@ -2970,6 +2997,66 @@ export function ConveyanceVerificationModule({
                   })}
                 </tbody>
               </table>
+              </div>
+            </div>
+          )}
+
+          {filteredRequests.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-xs">
+              <div className="text-muted-foreground">
+                Showing{' '}
+                <strong className="text-foreground">
+                  {pageSize <= 0 ? 1 : (safePage - 1) * pageSize + 1}
+                </strong>
+                –
+                <strong className="text-foreground">
+                  {pageSize <= 0
+                    ? filteredRequests.length
+                    : Math.min(safePage * pageSize, filteredRequests.length)}
+                </strong>{' '}
+                of <strong className="text-foreground">{filteredRequests.length}</strong> requests
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>Per page</span>
+                  <select
+                    className="h-7 rounded border bg-background px-2 text-xs text-foreground"
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                  >
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                    <option value={0}>All</option>
+                  </select>
+                </label>
+                {pageSize > 0 && totalPages > 1 && (
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={safePage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <span className="px-1 font-mono text-[11px] text-muted-foreground">
+                      {safePage} / {totalPages}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           )}

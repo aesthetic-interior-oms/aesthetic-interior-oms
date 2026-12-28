@@ -121,24 +121,6 @@ export async function GET(request: NextRequest) {
     where.status = 'PAID'
   }
 
-  const rawRequestsDb = await prisma.conveyanceRequest.findMany({
-    where,
-    include: {
-      requester: {
-        select: {
-          id: true,
-          fullName: true,
-          email: true,
-          userDepartments: { select: { department: { select: { name: true } } } },
-          userRoles: { select: { role: { select: { name: true } } } },
-        },
-      },
-      reviewedBy: { select: { fullName: true } },
-      bills: { orderBy: { date: 'desc' } },
-      companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
-    },
-    orderBy: { createdAt: 'desc' },
-  })
   const isAccountsActor = isConveyanceAccounts(actor)
   const isProcurementLeaderOnly =
     !isAccountsActor &&
@@ -151,6 +133,63 @@ export async function GET(request: NextRequest) {
     !isProjectCoordinator(actor) &&
     !isBoqTeamLeader(actor) &&
     !isRequisitionLeader(actor)
+
+  const [rawRequestsDb, rawUsers, members, paymentAccounts, projectClients, statusGroup] =
+    await Promise.all([
+      prisma.conveyanceRequest.findMany({
+        where,
+        include: {
+          requester: {
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+              userDepartments: { select: { department: { select: { name: true } } } },
+              userRoles: { select: { role: { select: { name: true } } } },
+            },
+          },
+          reviewedBy: { select: { fullName: true } },
+          bills: { orderBy: { date: 'desc' } },
+          companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      manage
+        ? prisma.user.findMany({
+            where: { isActive: true, conveyanceRequests: { some: {} } },
+            select: isAccountsActor
+              ? { id: true, fullName: true }
+              : {
+                  id: true,
+                  fullName: true,
+                  userDepartments: { select: { department: { select: { name: true } } } },
+                  userRoles: { select: { role: { select: { name: true } } } },
+                },
+            orderBy: { fullName: 'asc' },
+          })
+        : Promise.resolve([]),
+      !manage
+        ? prisma.user.findMany({
+            where: { isActive: true },
+            select: { id: true, fullName: true },
+            orderBy: { fullName: 'asc' },
+          })
+        : Promise.resolve([]),
+      manage ? getSavedPaymentAccountsConfig() : Promise.resolve(null),
+      getSavedProjectClientsList(),
+      manage && (dateBy === 'submitted' || dateBy === 'transportation')
+        ? prisma.conveyanceRequest.groupBy({
+            by: ['status'],
+            where: {
+              ...(dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }),
+              ...nonAccountsAuditExclusion,
+              ...(requesterId ? { AND: [{ requesterId }] } : {}),
+              ...(voucher ? { voucherNo: { contains: voucher, mode: 'insensitive' } } : {}),
+            },
+            _count: { id: true },
+          })
+        : Promise.resolve([]),
+    ])
 
   const rawRequests =
     manage && !isAccountsActor
@@ -167,39 +206,24 @@ export async function GET(request: NextRequest) {
           return true
         })
       : rawRequestsDb
-  const [rawUsers, members, paymentAccounts, projectClients] = await Promise.all([
-    manage
-      ? prisma.user.findMany({
-          where: { isActive: true, conveyanceRequests: { some: {} } },
-          select: {
-            id: true,
-            fullName: true,
-            userDepartments: { select: { department: { select: { name: true } } } },
-            userRoles: { select: { role: { select: { name: true } } } },
-          },
-          orderBy: { fullName: 'asc' },
-        })
-      : Promise.resolve([]),
-    prisma.user.findMany({ where: { isActive: true }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } }),
-    manage ? getSavedPaymentAccountsConfig() : Promise.resolve(null),
-    getSavedProjectClientsList(),
-  ])
   const users =
     manage && !isAccountsActor
       ? rawUsers
           .filter((u) => {
-            if (u.id === actor.id || isProtectedConveyanceRequester(u)) return false
-            if (isProcurementLeaderOnly) return isProcurementMemberRequester(u)
-            if (isVisitTeamLeaderOnly) return isVisitTeamMemberRequester(u)
+            if (u.id === actor.id || isProtectedConveyanceRequester(u as Parameters<typeof isProtectedConveyanceRequester>[0])) return false
+            if (isProcurementLeaderOnly) return isProcurementMemberRequester(u as Parameters<typeof isProcurementMemberRequester>[0])
+            if (isVisitTeamLeaderOnly) return isVisitTeamMemberRequester(u as Parameters<typeof isVisitTeamMemberRequester>[0])
             return true
           })
           .map(({ id, fullName }) => ({ id, fullName }))
       : rawUsers.map(({ id, fullName }) => ({ id, fullName }))
 
-  const rawRequestIds = rawRequests.map((r) => r.id)
-  const auditLogs = rawRequestIds.length
+  const approvedOrPaidIds = rawRequests
+    .filter((r) => r.status === 'APPROVED' || r.status === 'PAID')
+    .map((r) => r.id)
+  const auditLogs = approvedOrPaidIds.length
     ? await prisma.conveyanceAuditLog.findMany({
-        where: { requestId: { in: rawRequestIds }, action: 'STATUS_CHANGED' },
+        where: { requestId: { in: approvedOrPaidIds }, action: 'STATUS_CHANGED' },
         select: {
           requestId: true,
           createdAt: true,
@@ -343,20 +367,6 @@ export async function GET(request: NextRequest) {
     approvedAmount: roundMoney(requests.reduce((sum, r) => sum + (r.status === 'APPROVED' || r.status === 'PAID' ? (r.approvedAmount ?? r.amount) : 0), 0)),
     paidAmount: roundMoney(requests.reduce((sum, r) => sum + (r.status === 'PAID' ? (r.approvedAmount ?? r.amount) : 0), 0)),
   }
-
-    const statusGroup =
-    manage && (dateBy === 'submitted' || dateBy === 'transportation')
-      ? await prisma.conveyanceRequest.groupBy({
-          by: ['status'],
-          where: {
-            ...(dateBy === 'submitted' ? { createdAt: date } : { bills: { some: billWhere } }),
-            ...nonAccountsAuditExclusion,
-            ...(requesterId ? { AND: [{ requesterId }] } : {}),
-            ...(voucher ? { voucherNo: { contains: voucher, mode: 'insensitive' } } : {}),
-          },
-          _count: { id: true },
-        })
-      : []
 
   const statusCounts: Record<string, number> = {
     ALL: 0,
