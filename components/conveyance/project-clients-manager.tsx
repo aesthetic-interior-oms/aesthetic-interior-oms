@@ -8,18 +8,32 @@ import {
   Building2,
   Check,
   Edit2,
+  Link2,
   Loader2,
+  MapPin,
   Plus,
   Search,
   Trash2,
+  Unlink,
   User,
   X,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import type { ConveyanceProjectClientItem } from '@/lib/conveyance-project-clients'
+import type {
+  ConveyanceProjectClientItem,
+  PermanentSiteWorkProjectOption,
+} from '@/lib/conveyance-project-clients'
 
 const makeId = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -28,19 +42,26 @@ const makeId = () =>
 
 export function ConveyanceProjectClientsManager() {
   const [items, setItems] = useState<ConveyanceProjectClientItem[]>([])
+  const [siteWorkProjects, setSiteWorkProjects] = useState<PermanentSiteWorkProjectOption[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [canManage, setCanManage] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [linkFilter, setLinkFilter] = useState<'ALL' | 'UNLINKED' | 'LINKED'>('ALL')
 
   // Add new entry form
   const [newProjectName, setNewProjectName] = useState('')
   const [newClientName, setNewClientName] = useState('')
+  const [newLinkedLeadId, setNewLinkedLeadId] = useState('')
 
   // Inline editing state
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editProjectName, setEditProjectName] = useState('')
   const [editClientName, setEditClientName] = useState('')
+
+  // Link-to-Site-Work modal state
+  const [linkModalItem, setLinkModalItem] = useState<ConveyanceProjectClientItem | null>(null)
+  const [siteWorkSearch, setSiteWorkSearch] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -51,6 +72,7 @@ export function ConveyanceProjectClientsManager() {
         throw new Error(data.error || 'Could not load project & client list')
       }
       setItems(Array.isArray(data.items) ? data.items : [])
+      setSiteWorkProjects(Array.isArray(data.siteWorkProjects) ? data.siteWorkProjects : [])
       setCanManage(Boolean(data.canManage))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not load project & client list')
@@ -109,12 +131,20 @@ export function ConveyanceProjectClientsManager() {
       return
     }
 
+    const linkedLead = newLinkedLeadId
+      ? siteWorkProjects.find((p) => p.id === newLinkedLeadId) ?? null
+      : null
+
     const now = new Date().toISOString()
     const nextItem: ConveyanceProjectClientItem = {
       id: makeId(),
       projectName,
       clientName,
       isActive: true,
+      linkedLeadId: linkedLead?.id ?? null,
+      linkedLeadName: linkedLead?.name ?? null,
+      linkedLeadLocation: linkedLead?.location ?? null,
+      linkedAt: linkedLead ? now : null,
       createdAt: now,
       updatedAt: now,
     }
@@ -123,6 +153,7 @@ export function ConveyanceProjectClientsManager() {
     if (ok) {
       setNewProjectName('')
       setNewClientName('')
+      setNewLinkedLeadId('')
     }
   }
 
@@ -153,6 +184,51 @@ export function ConveyanceProjectClientsManager() {
     if (ok) cancelEdit()
   }
 
+  const handleLinkToSiteWork = async (
+    item: ConveyanceProjectClientItem,
+    siteWork: PermanentSiteWorkProjectOption,
+  ) => {
+    const now = new Date().toISOString()
+    const nextItems = items.map((row) =>
+      row.id === item.id
+        ? {
+            ...row,
+            linkedLeadId: siteWork.id,
+            linkedLeadName: siteWork.name,
+            linkedLeadLocation: siteWork.location,
+            linkedAt: now,
+            updatedAt: now,
+          }
+        : row,
+    )
+    const ok = await persistItems(
+      nextItems,
+      `Connected "${item.projectName}" to Site Work project "${siteWork.name}".`,
+    )
+    if (ok) {
+      setLinkModalItem(null)
+      setSiteWorkSearch('')
+    }
+  }
+
+  const handleUnlinkSiteWork = async (item: ConveyanceProjectClientItem) => {
+    const now = new Date().toISOString()
+    const nextItems = items.map((row) =>
+      row.id === item.id
+        ? {
+            ...row,
+            linkedLeadId: null,
+            linkedLeadName: null,
+            linkedLeadLocation: null,
+            linkedAt: null,
+            linkedByName: null,
+            updatedAt: now,
+          }
+        : row,
+    )
+    await persistItems(nextItems, `Unlinked "${item.projectName}" from Site Work.`)
+  }
+
   const toggleActive = async (item: ConveyanceProjectClientItem) => {
     const now = new Date().toISOString()
     const nextItems = items.map((row) =>
@@ -171,15 +247,32 @@ export function ConveyanceProjectClientsManager() {
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return items
-    return items.filter(
-      (i) =>
+    return items.filter((i) => {
+      if (linkFilter === 'LINKED' && !i.linkedLeadId) return false
+      if (linkFilter === 'UNLINKED' && i.linkedLeadId) return false
+      if (!q) return true
+      return (
         i.projectName.toLowerCase().includes(q) ||
-        i.clientName.toLowerCase().includes(q),
+        i.clientName.toLowerCase().includes(q) ||
+        (i.linkedLeadName ?? '').toLowerCase().includes(q) ||
+        (i.linkedLeadLocation ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [items, searchQuery, linkFilter])
+
+  const filteredSiteWorkProjects = useMemo(() => {
+    const q = siteWorkSearch.trim().toLowerCase()
+    if (!q) return siteWorkProjects
+    return siteWorkProjects.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.location.toLowerCase().includes(q) ||
+        (p.phone ?? '').toLowerCase().includes(q),
     )
-  }, [items, searchQuery])
+  }, [siteWorkProjects, siteWorkSearch])
 
   const activeCount = useMemo(() => items.filter((i) => i.isActive).length, [items])
+  const linkedCount = useMemo(() => items.filter((i) => Boolean(i.linkedLeadId)).length, [items])
 
   return (
     <div className="w-full max-w-6xl mx-auto space-y-6 px-4 py-6 sm:px-6">
@@ -195,7 +288,7 @@ export function ConveyanceProjectClientsManager() {
             </Badge>
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Create and manage the master list of project names and client names used across conveyance requests and reports.
+            Create temporary project &amp; client entries and connect them to permanent Site Work projects (used by PC, Admin, and Electrical Engineer) so all work and conveyance records stay linked.
           </p>
         </div>
 
@@ -216,12 +309,12 @@ export function ConveyanceProjectClientsManager() {
               <span>Add Project &amp; Client</span>
             </CardTitle>
             <CardDescription className="text-xs">
-              Add a new project name and client name to the shared conveyance list.
+              Add a temporary project name &amp; client name, and optionally connect it to a permanent Site Work project right away or later.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={(e) => void handleAdd(e)} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-              <label className="sm:col-span-5 space-y-1 text-xs font-medium text-muted-foreground">
+              <label className="sm:col-span-4 space-y-1 text-xs font-medium text-muted-foreground">
                 <span>Project Name *</span>
                 <div className="relative">
                   <Building2 className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
@@ -236,7 +329,7 @@ export function ConveyanceProjectClientsManager() {
                 </div>
               </label>
 
-              <label className="sm:col-span-5 space-y-1 text-xs font-medium text-muted-foreground">
+              <label className="sm:col-span-3 space-y-1 text-xs font-medium text-muted-foreground">
                 <span>Client Name *</span>
                 <div className="relative">
                   <User className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
@@ -249,6 +342,23 @@ export function ConveyanceProjectClientsManager() {
                     className="h-9 pl-8 text-xs"
                   />
                 </div>
+              </label>
+
+              <label className="sm:col-span-3 space-y-1 text-xs font-medium text-muted-foreground">
+                <span>Permanent Site Work (Optional)</span>
+                <select
+                  className="h-9 w-full rounded-md border bg-background px-2.5 text-xs text-foreground"
+                  value={newLinkedLeadId}
+                  onChange={(e) => setNewLinkedLeadId(e.target.value)}
+                  disabled={saving}
+                >
+                  <option value="">Temporary only (Link later)</option>
+                  {siteWorkProjects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.name} — {proj.location}
+                    </option>
+                  ))}
+                </select>
               </label>
 
               <div className="sm:col-span-2">
@@ -280,18 +390,43 @@ export function ConveyanceProjectClientsManager() {
                 Saved Project &amp; Client List ({items.length})
               </CardTitle>
               <CardDescription className="text-xs">
-                {activeCount} active · {items.length - activeCount} inactive
+                {activeCount} active · {linkedCount} connected to permanent Site Work · {items.length - linkedCount} temporary
               </CardDescription>
             </div>
 
-            <div className="relative w-full sm:w-72">
-              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search project or client name..."
-                className="h-8 pl-8 text-xs"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border bg-muted/40 p-0.5 text-[11px]">
+                {(
+                  [
+                    { key: 'ALL', label: `All (${items.length})` },
+                    { key: 'UNLINKED', label: `Temporary (${items.length - linkedCount})` },
+                    { key: 'LINKED', label: `Connected (${linkedCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setLinkFilter(tab.key)}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      linkFilter === tab.key
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search project, client, Site Work..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -306,18 +441,19 @@ export function ConveyanceProjectClientsManager() {
             <div className="rounded-lg border border-dashed py-10 text-center text-xs text-muted-foreground">
               {items.length === 0
                 ? 'No projects or clients added yet. Use the form above to add your first entry.'
-                : 'No entries match your search.'}
+                : 'No entries match your search or filter.'}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-md border">
-              <table className="w-full border-collapse text-xs">
+              <table className="w-full min-w-[780px] border-collapse text-xs">
                 <thead className="bg-slate-100 dark:bg-zinc-900 text-left font-semibold text-slate-700 dark:text-zinc-200">
                   <tr>
                     <th className="border-b p-2.5 w-12 text-center">#</th>
-                    <th className="border-b p-2.5">Project Name</th>
+                    <th className="border-b p-2.5">Temporary Project Name</th>
                     <th className="border-b p-2.5">Client Name</th>
-                    <th className="border-b p-2.5 w-28">Status</th>
-                    {canManage && <th className="border-b p-2.5 text-right w-44">Actions</th>}
+                    <th className="border-b p-2.5">Permanent Site Work Connection</th>
+                    <th className="border-b p-2.5 w-24">Status</th>
+                    {canManage && <th className="border-b p-2.5 text-right w-48">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -352,6 +488,63 @@ export function ConveyanceProjectClientsManager() {
                             />
                           ) : (
                             item.clientName
+                          )}
+                        </td>
+                        <td className="p-2.5">
+                          {item.linkedLeadId && item.linkedLeadName ? (
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge className="bg-blue-600 hover:bg-blue-600 text-white text-[10px] gap-1">
+                                  <Link2 className="h-2.5 w-2.5" />
+                                  <span>{item.linkedLeadName}</span>
+                                </Badge>
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSiteWorkSearch('')
+                                      setLinkModalItem(item)
+                                    }}
+                                    className="text-[10px] text-primary hover:underline"
+                                  >
+                                    Change
+                                  </button>
+                                )}
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUnlinkSiteWork(item)}
+                                    className="text-[10px] text-muted-foreground hover:text-rose-600 inline-flex items-center gap-0.5"
+                                    title="Unlink from Site Work"
+                                  >
+                                    <Unlink className="h-2.5 w-2.5" />
+                                  </button>
+                                )}
+                              </div>
+                              {item.linkedLeadLocation && (
+                                <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                  <MapPin className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="truncate max-w-[220px]">{item.linkedLeadLocation}</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : canManage ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 gap-1 px-2 text-[11px] text-primary border-primary/30 hover:bg-primary/5"
+                              onClick={() => {
+                                setSiteWorkSearch('')
+                                setLinkModalItem(item)
+                              }}
+                              disabled={saving}
+                            >
+                              <Link2 className="h-3 w-3" />
+                              <span>Link to Site Work</span>
+                            </Button>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">Temporary only</span>
                           )}
                         </td>
                         <td className="p-2.5">
@@ -441,6 +634,88 @@ export function ConveyanceProjectClientsManager() {
           )}
         </CardContent>
       </Card>
+
+      {/* Link to Permanent Site Work Modal */}
+      <Dialog
+        open={Boolean(linkModalItem)}
+        onOpenChange={(open) => {
+          if (!open && !saving) setLinkModalItem(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-lg max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Link2 className="h-4 w-4 text-primary" />
+              <span>Connect to Permanent Site Work Project</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Select the permanent Site Work project to link with{' '}
+              <strong className="text-foreground">{linkModalItem?.projectName}</strong> (
+              {linkModalItem?.clientName}).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+            <Input
+              value={siteWorkSearch}
+              onChange={(e) => setSiteWorkSearch(e.target.value)}
+              placeholder="Search permanent Site Work project by name, location, phone..."
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-1.5 min-h-[200px] max-h-[360px] pr-1">
+            {filteredSiteWorkProjects.length === 0 ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                No matching permanent Site Work projects found.
+              </div>
+            ) : (
+              filteredSiteWorkProjects.map((proj) => {
+                const isCurrent = linkModalItem?.linkedLeadId === proj.id
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => linkModalItem && void handleLinkToSiteWork(linkModalItem, proj)}
+                    className={`w-full text-left rounded-md border p-2.5 transition-colors flex items-center justify-between gap-2 ${
+                      isCurrent
+                        ? 'border-primary bg-primary/5'
+                        : 'hover:bg-muted/50 bg-background'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs text-foreground truncate">
+                        {proj.name}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground flex items-center gap-1 truncate">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{proj.location}</span>
+                      </div>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] shrink-0">
+                      {isCurrent ? 'Connected' : proj.stage.replace(/_/g, ' ')}
+                    </Badge>
+                  </button>
+                )
+              })
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setLinkModalItem(null)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

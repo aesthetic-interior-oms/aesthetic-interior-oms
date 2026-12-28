@@ -68,6 +68,12 @@ type SiteWorkProject = {
     issues: number
     latestDate: string | null
   }
+  linkedTempProjects?: Array<{
+    id: string
+    projectName: string
+    clientName: string
+    linkedAt: string | null
+  }>
   purchasedSummary: {
     totalPOs: number
     totalAmount: number
@@ -504,6 +510,25 @@ export default function AdminSiteWorkListPage() {
                           </div>
                         </div>
                       </div>
+
+                      {p.linkedTempProjects && p.linkedTempProjects.length > 0 && (
+                        <div className="rounded-lg border border-blue-200/80 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20 p-2 space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                            Connected Accounts Projects ({p.linkedTempProjects.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {p.linkedTempProjects.map((tp) => (
+                              <Badge
+                                key={tp.id}
+                                variant="secondary"
+                                className="text-[10px] py-0 px-1.5 bg-white dark:bg-zinc-900 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200"
+                              >
+                                {tp.projectName} ({tp.clientName})
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Footer Actions */}

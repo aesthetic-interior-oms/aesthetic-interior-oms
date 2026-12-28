@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { LeadAssignmentDepartment, LeadStage } from '@/generated/prisma/client'
 import { getDepartmentNameAliases } from '@/lib/department-normalization'
+import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,7 +80,7 @@ export async function GET() {
 
     const electricEngineerAliases = getDepartmentNameAliases('ELECTRIC_ENGINEER')
 
-    const [leads, electricEngineersList] = await Promise.all([
+    const [leads, electricEngineersList, tempProjectClients] = await Promise.all([
       prisma.lead.findMany({
         where: {
           AND: [agreementFilter, ongoingCondition, { isSiteWorkDisabled: false }],
@@ -179,7 +180,24 @@ export async function GET() {
         },
         orderBy: { fullName: 'asc' },
       }),
+      getSavedProjectClientsList(),
     ])
+
+    const tempProjectsByLeadId = new Map<
+      string,
+      Array<{ id: string; projectName: string; clientName: string; linkedAt: string | null }>
+    >()
+    for (const item of tempProjectClients) {
+      if (!item.linkedLeadId) continue
+      const existing = tempProjectsByLeadId.get(item.linkedLeadId) ?? []
+      existing.push({
+        id: item.id,
+        projectName: item.projectName,
+        clientName: item.clientName,
+        linkedAt: item.linkedAt ?? null,
+      })
+      tempProjectsByLeadId.set(item.linkedLeadId, existing)
+    }
 
     let activeSiteWorkCount = 0
     let inExecutionCount = 0
@@ -252,6 +270,7 @@ export async function GET() {
           totalPOs,
           totalAmount,
         },
+        linkedTempProjects: tempProjectsByLeadId.get(lead.id) ?? [],
       }
     })
 

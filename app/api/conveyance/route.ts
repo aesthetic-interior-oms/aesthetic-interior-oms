@@ -19,6 +19,8 @@ import {
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
 import { extractPaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
+import { matchLinkedSiteWorkForConveyance } from '@/lib/conveyance-project-clients'
+import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
 
 export const runtime = 'nodejs'
@@ -165,7 +167,7 @@ export async function GET(request: NextRequest) {
           return true
         })
       : rawRequestsDb
-  const [rawUsers, members, paymentAccounts] = await Promise.all([
+  const [rawUsers, members, paymentAccounts, projectClients] = await Promise.all([
     manage
       ? prisma.user.findMany({
           where: { isActive: true, conveyanceRequests: { some: {} } },
@@ -180,6 +182,7 @@ export async function GET(request: NextRequest) {
       : Promise.resolve([]),
     prisma.user.findMany({ where: { isActive: true }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } }),
     manage ? getSavedPaymentAccountsConfig() : Promise.resolve(null),
+    getSavedProjectClientsList(),
   ])
   const users =
     manage && !isAccountsActor
@@ -254,6 +257,11 @@ export async function GET(request: NextRequest) {
       approvedByName,
       paidAt,
       paymentDetails: dates?.paymentDetails ?? null,
+      linkedSiteWork: matchLinkedSiteWorkForConveyance(
+        row.clientName,
+        row.clientLocation,
+        projectClients,
+      ),
       amountInWords: takaAmountInWords(row.amount),
     }
   })

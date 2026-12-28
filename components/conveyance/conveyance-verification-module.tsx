@@ -115,6 +115,14 @@ type ConveyanceRow = {
   approvedByName?: string | null
   paidAt?: string | null
   paymentDetails?: ConveyancePaymentDetails | null
+  linkedSiteWork?: {
+    tempProjectId: string
+    tempProjectName: string
+    tempClientName: string
+    leadId: string
+    leadName: string
+    leadLocation: string | null
+  } | null
   status: string
   voucherNo: string | null
   approvedAmount: number | null
@@ -724,6 +732,7 @@ export function ConveyanceVerificationModule({
         r.requester.fullName.toLowerCase().includes(q) ||
         r.clientName.toLowerCase().includes(q) ||
         r.clientLocation.toLowerCase().includes(q) ||
+        (r.linkedSiteWork?.leadName ?? '').toLowerCase().includes(q) ||
         (r.note ?? '').toLowerCase().includes(q) ||
         (r.companions ?? []).some((c) => c.name.toLowerCase().includes(q)) ||
         (r.voucherNo && r.voucherNo.toLowerCase().includes(q)) ||
@@ -2282,6 +2291,14 @@ export function ConveyanceVerificationModule({
                                   <User className="h-3 w-3 shrink-0" />
                                   <span className="truncate max-w-[150px]" title={req.clientLocation}>{req.clientLocation}</span>
                                 </div>
+                                {req.linkedSiteWork && (
+                                  <div
+                                    className="mt-1 inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300 max-w-[170px]"
+                                    title={`Connected to Permanent Site Work: ${req.linkedSiteWork.leadName}`}
+                                  >
+                                    <span className="truncate">Site Work: {req.linkedSiteWork.leadName}</span>
+                                  </div>
+                                )}
                               </td>
                             )}
                             {visibleColumnSet.has('companions') && (

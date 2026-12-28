@@ -6,8 +6,27 @@ export type ConveyanceProjectClientItem = {
   projectName: string
   clientName: string
   isActive: boolean
+  linkedLeadId?: string | null
+  linkedLeadName?: string | null
+  linkedLeadLocation?: string | null
+  linkedAt?: string | null
+  linkedByName?: string | null
   createdAt: string
   updatedAt: string
+}
+
+export type PermanentSiteWorkProjectOption = {
+  id: string
+  name: string
+  location: string
+  stage: string
+  phone: string | null
+}
+
+function cleanOptionalString(value: unknown, maxLen = 250): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, maxLen) : null
 }
 
 export function parseProjectClientsList(raw: unknown): ConveyanceProjectClientItem[] | null {
@@ -30,6 +49,12 @@ export function parseProjectClientsList(raw: unknown): ConveyanceProjectClientIt
     const updatedAt =
       typeof row.updatedAt === 'string' && row.updatedAt.trim() ? row.updatedAt.trim() : nowIso
 
+    const linkedLeadId = cleanOptionalString(row.linkedLeadId, 80)
+    const linkedLeadName = linkedLeadId ? cleanOptionalString(row.linkedLeadName, 250) : null
+    const linkedLeadLocation = linkedLeadId ? cleanOptionalString(row.linkedLeadLocation, 500) : null
+    const linkedAt = linkedLeadId ? cleanOptionalString(row.linkedAt, 60) : null
+    const linkedByName = linkedLeadId ? cleanOptionalString(row.linkedByName, 120) : null
+
     if (
       !id ||
       id.length > 80 ||
@@ -48,6 +73,11 @@ export function parseProjectClientsList(raw: unknown): ConveyanceProjectClientIt
       projectName,
       clientName,
       isActive,
+      linkedLeadId,
+      linkedLeadName,
+      linkedLeadLocation,
+      linkedAt,
+      linkedByName,
       createdAt,
       updatedAt,
     })
@@ -58,4 +88,38 @@ export function parseProjectClientsList(raw: unknown): ConveyanceProjectClientIt
 
 export function coerceProjectClientsList(raw: unknown): ConveyanceProjectClientItem[] {
   return parseProjectClientsList(raw) ?? []
+}
+
+export function matchLinkedSiteWorkForConveyance(
+  clientName: string,
+  clientLocation: string,
+  items: ConveyanceProjectClientItem[],
+): {
+  tempProjectId: string
+  tempProjectName: string
+  tempClientName: string
+  leadId: string
+  leadName: string
+  leadLocation: string | null
+} | null {
+  const nameNorm = clientName.trim().toLowerCase()
+  const locNorm = clientLocation.trim().toLowerCase()
+  if (!nameNorm) return null
+
+  for (const item of items) {
+    if (!item.linkedLeadId || !item.linkedLeadName) continue
+    const pNorm = item.projectName.trim().toLowerCase()
+    const cNorm = item.clientName.trim().toLowerCase()
+    if (nameNorm === pNorm || nameNorm === cNorm || (locNorm && locNorm === cNorm)) {
+      return {
+        tempProjectId: item.id,
+        tempProjectName: item.projectName,
+        tempClientName: item.clientName,
+        leadId: item.linkedLeadId,
+        leadName: item.linkedLeadName,
+        leadLocation: item.linkedLeadLocation ?? null,
+      }
+    }
+  }
+  return null
 }
