@@ -185,7 +185,7 @@ export async function POST(request: NextRequest) {
     updatedRows.reduce((sum, r) => sum + (r.approvedAmount ?? r.amount), 0),
   )
 
-  void sendPushToUser(
+  await sendPushToUser(
     otp.recipientId,
     'Conveyance Payment Confirmed',
     `${updatedRows.length} conveyance ${updatedRows.length === 1 ? 'request' : 'requests'} (৳${totalPaid.toLocaleString('en-BD', { maximumFractionDigits: 2 })}) marked as Paid.`,

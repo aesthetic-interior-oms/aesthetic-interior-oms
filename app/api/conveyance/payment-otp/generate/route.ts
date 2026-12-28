@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
 
   const countLabel = `${eligibleIds.length} ${eligibleIds.length === 1 ? 'request' : 'requests'}`
   const amountLabel = `৳${totalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}`
-  void sendPushToUser(
+  await sendPushToUser(
     recipientId,
     `Conveyance Payment OTP: ${code}`,
     `Tell OTP ${code} to Accounts to confirm ${amountLabel} (${countLabel}). Valid for 30 min.`,
