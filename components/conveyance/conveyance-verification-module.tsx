@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -864,6 +865,12 @@ export function ConveyanceVerificationModule({
                 <History className="h-3.5 w-3.5" />
                 <span>Payment Log</span>
               </Button>
+              <Link href="/crm/accounts/conveyance/project-clients">
+                <Button variant="outline" size="sm" className="h-9 gap-1.5 text-xs">
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>Project &amp; Client List</span>
+                </Button>
+              </Link>
             </>
           )}
           <Button

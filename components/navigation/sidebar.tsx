@@ -804,6 +804,7 @@ const navigationGroups: Record<string, NavGroup[]> = {
         { icon: ClipboardList, label: 'Visit Payments', href: '/crm/accounts/visit-payments' },
         { icon: Receipt, label: 'Token Money', href: '/crm/accounts/token-money' },
         { icon: Wallet, label: 'Conveyance Bills', href: '/crm/accounts/conveyance' },
+        { icon: ClipboardList, label: 'Conveyance Projects', href: '/crm/accounts/conveyance/project-clients' },
         {
           icon: Settings,
           label: 'Finance Settings',
