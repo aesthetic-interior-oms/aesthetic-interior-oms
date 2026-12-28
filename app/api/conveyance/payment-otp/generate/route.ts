@@ -100,13 +100,30 @@ export async function POST(request: NextRequest) {
     const countLabel = `${eligibleIds.length} conveyance ${eligibleIds.length === 1 ? 'request' : 'requests'}`
     const amountLabel = `৳${totalAmount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}`
 
-    await tx.notification.create({
-      data: {
+    const notifTitle = `Conveyance Payment OTP: ${code}`
+    const notifMessage = `Share OTP ${code} with Accounts (${actor.fullName}) to confirm receiving ${amountLabel} for ${countLabel}. Valid for 30 minutes.`
+
+    await tx.notification.upsert({
+      where: {
+        userId_subjectUserId_type: {
+          userId: recipientId,
+          subjectUserId: actor.id,
+          type: NotificationType.CONVEYANCE_PAYMENT_OTP,
+        },
+      },
+      update: {
+        title: notifTitle,
+        message: notifMessage,
+        isRead: false,
+        readAt: null,
+        createdAt: new Date(),
+      },
+      create: {
         userId: recipientId,
         subjectUserId: actor.id,
         type: NotificationType.CONVEYANCE_PAYMENT_OTP,
-        title: `Conveyance Payment OTP: ${code}`,
-        message: `Share OTP ${code} with Accounts (${actor.fullName}) to confirm receiving ${amountLabel} for ${countLabel}. Valid for 30 minutes.`,
+        title: notifTitle,
+        message: notifMessage,
       },
     })
 
