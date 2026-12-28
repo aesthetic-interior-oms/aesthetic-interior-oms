@@ -34,6 +34,8 @@ import {
   type ConveyanceCompanionValue,
   type ConveyanceMemberOption,
 } from '@/components/conveyance/conveyance-companions-field'
+import { ConveyanceProjectClientFields } from '@/components/conveyance/project-client-selector'
+import type { ConveyanceProjectClientItem } from '@/lib/conveyance-project-clients'
 
 type BillDraft = { date: string; from: string; to: string; mode: string; purpose: string; amount: string }
 type BillRow = Omit<BillDraft, 'amount'> & { amount: number; id: string }
@@ -98,6 +100,8 @@ export default function ConveyancePage() {
   const [uploadingImage, setUploadingImage] = useState(false)
   const [companions, setCompanions] = useState<ConveyanceCompanionValue[]>([])
   const [members, setMembers] = useState<ConveyanceMemberOption[]>([])
+  const [projectClients, setProjectClients] = useState<ConveyanceProjectClientItem[]>([])
+  const [projectClientsLoading, setProjectClientsLoading] = useState(true)
   const [bills, setBills] = useState<BillDraft[]>([blankBill()])
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingRequest, setEditingRequest] = useState<RequestRow | null>(null)
@@ -223,9 +227,13 @@ export default function ConveyancePage() {
   const load = useCallback(
     async (nextRange = range) => {
       setLoading(true)
+      setProjectClientsLoading(true)
       try {
         const params = new URLSearchParams({ startDate: nextRange.start, endDate: nextRange.end })
-        const response = await fetch(`/api/conveyance?${params}`)
+        const [response, projectClientsResponse] = await Promise.all([
+          fetch(`/api/conveyance?${params}`),
+          fetch('/api/conveyance/project-clients', { cache: 'no-store' }),
+        ])
         const data = await response.json()
         if (!response.ok || !data.success) throw new Error(data.error || 'Could not load conveyance history')
         setRows(data.requests || [])
@@ -233,10 +241,17 @@ export default function ConveyancePage() {
         if (data.actor) {
           setActorInfo(data.actor)
         }
+        if (projectClientsResponse.ok) {
+          const pcData = await projectClientsResponse.json().catch(() => null)
+          if (pcData?.success && Array.isArray(pcData.activeItems)) {
+            setProjectClients(pcData.activeItems)
+          }
+        }
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Could not load conveyance history')
       } finally {
         setLoading(false)
+        setProjectClientsLoading(false)
       }
     },
     [range]
@@ -296,6 +311,20 @@ export default function ConveyancePage() {
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (!clientName.trim() || !clientLocation.trim()) {
+      toast.error('Please select a Project Name and Client Name from the list.')
+      return
+    }
+    const isEditing = Boolean(editingRequest)
+    const matchesActiveList = projectClients.some(
+      (item) =>
+        item.projectName.trim().toLowerCase() === clientName.trim().toLowerCase() &&
+        item.clientName.trim().toLowerCase() === clientLocation.trim().toLowerCase(),
+    )
+    if (!isEditing && !matchesActiveList) {
+      toast.error('Please select a valid Project Name and Client Name from the list.')
+      return
+    }
     setSaving(true)
     try {
       const payload = {
@@ -306,7 +335,6 @@ export default function ConveyancePage() {
         companions,
         bills: bills.map((bill) => ({ ...bill, amount: Number(bill.amount) }))
       }
-      const isEditing = Boolean(editingRequest)
       const isCorrection = editingRequest?.status === 'REJECTED'
       const response = await fetch(
         isEditing ? `/api/conveyance/${editingRequest!.id}` : '/api/conveyance',
@@ -664,42 +692,17 @@ export default function ConveyancePage() {
                   </div>
                 </div>
 
-                {/* Horizontal Payee Lines: Client Name & Site Location (Side-by-Side Wide) */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Client Payee */}
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
-                    <span className="font-serif font-bold text-slate-700 dark:text-zinc-300 min-w-[130px] uppercase text-xs tracking-wider">
-                      Project Name:
-                    </span>
-                    <div className="flex-1 relative">
-                      <Input
-                        required
-                        maxLength={250}
-                        value={clientName}
-                        onChange={(e) => setClientName(e.target.value)}
-                        placeholder="Enter project name"
-                        className="bg-transparent border-0 border-b-2 border-dotted border-slate-400 dark:border-zinc-600 rounded-none px-2 py-1 text-slate-900 dark:text-zinc-100 font-serif font-bold text-base focus-visible:ring-0 focus-visible:border-slate-800 dark:focus-visible:border-zinc-200 placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 placeholder:font-normal"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Client Location */}
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
-                    <span className="font-serif font-bold text-slate-700 dark:text-zinc-300 min-w-[140px] uppercase text-xs tracking-wider">
-                      Client Name:
-                    </span>
-                    <div className="flex-1 relative">
-                      <Input
-                        required
-                        maxLength={500}
-                        value={clientLocation}
-                        onChange={(e) => setClientLocation(e.target.value)}
-                        placeholder="Enter client name"
-                        className="bg-transparent border-0 border-b-2 border-dotted border-slate-400 dark:border-zinc-600 rounded-none px-2 py-1 text-slate-900 dark:text-zinc-100 font-serif font-medium text-sm focus-visible:ring-0 focus-visible:border-slate-800 dark:focus-visible:border-zinc-200 placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 placeholder:font-normal"
-                      />
-                    </div>
-                  </div>
-                </div>
+                {/* Horizontal Payee Lines: Project Name & Client Name (Select from List Only) */}
+                <ConveyanceProjectClientFields
+                  items={projectClients}
+                  loading={projectClientsLoading}
+                  projectName={clientName}
+                  clientName={clientLocation}
+                  onSelect={(nextProject, nextClient) => {
+                    setClientName(nextProject)
+                    setClientLocation(nextClient)
+                  }}
+                />
 
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <label className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-zinc-300">
