@@ -275,12 +275,12 @@ export function ConveyanceProjectClientsManager() {
   const linkedCount = useMemo(() => items.filter((i) => Boolean(i.linkedLeadId)).length, [items])
 
   return (
-    <div className="w-full max-w-6xl mx-auto space-y-6 px-4 py-6 sm:px-6">
+    <div className="w-full max-w-none space-y-5 px-3 py-4 sm:space-y-6 sm:px-5 sm:py-5 lg:px-6">
       {/* Page Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
-        <div className="space-y-1">
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b pb-4 sm:pb-5">
+        <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl lg:text-3xl">
               Conveyance: Project &amp; Client List
             </h1>
             <Badge variant="outline" className="text-xs font-semibold">
@@ -444,8 +444,195 @@ export function ConveyanceProjectClientsManager() {
                 : 'No entries match your search or filter.'}
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-md border">
-              <table className="w-full min-w-[780px] border-collapse text-xs">
+            <>
+              {/* Mobile Card List */}
+              <div className="space-y-3 md:hidden">
+                {filteredItems.map((item, idx) => {
+                  const isEditing = editingId === item.id
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border bg-card p-3 space-y-2.5 text-xs shadow-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2 border-b pb-2">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-semibold text-muted-foreground">
+                              #{idx + 1}
+                            </span>
+                            {isEditing ? (
+                              <Input
+                                value={editProjectName}
+                                onChange={(e) => setEditProjectName(e.target.value)}
+                                className="h-8 text-xs"
+                                maxLength={250}
+                                disabled={saving}
+                              />
+                            ) : (
+                              <span className="font-semibold text-foreground break-words">
+                                {item.projectName}
+                              </span>
+                            )}
+                          </div>
+                          {isEditing ? (
+                            <Input
+                              value={editClientName}
+                              onChange={(e) => setEditClientName(e.target.value)}
+                              className="h-8 text-xs"
+                              maxLength={250}
+                              disabled={saving}
+                            />
+                          ) : (
+                            <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                              <User className="h-3 w-3 shrink-0" />
+                              <span className="break-words">{item.clientName}</span>
+                            </div>
+                          )}
+                        </div>
+                        <Badge
+                          variant={item.isActive ? 'default' : 'secondary'}
+                          className={`text-[10px] shrink-0 ${
+                            item.isActive
+                              ? 'bg-emerald-600 hover:bg-emerald-600 text-white'
+                              : 'text-muted-foreground'
+                          }`}
+                        >
+                          {item.isActive ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                          Permanent Site Work
+                        </div>
+                        {item.linkedLeadId && item.linkedLeadName ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge className="bg-blue-600 hover:bg-blue-600 text-white text-[10px] gap-1">
+                                <Link2 className="h-2.5 w-2.5" />
+                                <span>{item.linkedLeadName}</span>
+                              </Badge>
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSiteWorkSearch('')
+                                    setLinkModalItem(item)
+                                  }}
+                                  className="text-[11px] text-primary hover:underline"
+                                >
+                                  Change
+                                </button>
+                              )}
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUnlinkSiteWork(item)}
+                                  className="text-[11px] text-muted-foreground hover:text-rose-600 inline-flex items-center gap-0.5"
+                                  title="Unlink from Site Work"
+                                >
+                                  <Unlink className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                            {item.linkedLeadLocation && (
+                              <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                <MapPin className="h-2.5 w-2.5 shrink-0" />
+                                <span className="break-words">{item.linkedLeadLocation}</span>
+                              </div>
+                            )}
+                          </div>
+                        ) : canManage ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-[11px] text-primary border-primary/30 hover:bg-primary/5"
+                            onClick={() => {
+                              setSiteWorkSearch('')
+                              setLinkModalItem(item)
+                            }}
+                            disabled={saving}
+                          >
+                            <Link2 className="h-3 w-3" />
+                            <span>Link to Site Work</span>
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">Temporary only</span>
+                        )}
+                      </div>
+
+                      {canManage && (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t">
+                          {isEditing ? (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                                onClick={() => void saveEdit(item.id)}
+                                disabled={saving}
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>Save</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={cancelEdit}
+                                disabled={saving}
+                              >
+                                Cancel
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={() => void toggleActive(item)}
+                                disabled={saving}
+                              >
+                                {item.isActive ? 'Deactivate' : 'Activate'}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 gap-1 text-[11px]"
+                                onClick={() => startEdit(item)}
+                                disabled={saving}
+                              >
+                                <Edit2 className="h-3 w-3" />
+                                <span>Edit</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 gap-1 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                                onClick={() => void handleDelete(item)}
+                                disabled={saving}
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Delete</span>
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Desktop / Tablet Full-Width Table */}
+              <div className="hidden md:block overflow-x-auto rounded-md border">
+                <table className="w-full min-w-[780px] border-collapse text-xs">
                 <thead className="bg-slate-100 dark:bg-zinc-900 text-left font-semibold text-slate-700 dark:text-zinc-200">
                   <tr>
                     <th className="border-b p-2.5 w-12 text-center">#</th>
@@ -630,7 +817,8 @@ export function ConveyanceProjectClientsManager() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
