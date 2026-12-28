@@ -13,6 +13,7 @@ import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { SignedIn, SignedOut, SignInButton, SignUpButton, UserButton } from '@clerk/nextjs'
 import { NotificationBell } from '@/components/navigation/notification-bell'
+import { ConveyanceOtpAlertModal } from '@/components/conveyance/conveyance-otp-alert-modal'
 
 interface HeaderProps {
   onMenuClick: () => void
@@ -67,6 +68,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         </SignedOut>
 
         <SignedIn>
+          <ConveyanceOtpAlertModal />
           <NotificationBell />
           <UserButton />
 

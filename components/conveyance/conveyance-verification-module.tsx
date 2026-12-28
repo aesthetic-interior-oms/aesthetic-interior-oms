@@ -38,6 +38,10 @@ import {
   PaymentLogDialog,
   type PaymentLogItem,
 } from '@/components/conveyance/payment-log-dialog'
+import {
+  ConveyanceOtpPaymentDialog,
+  type OtpShortlistRequest,
+} from '@/components/conveyance/conveyance-otp-payment-dialog'
 import { ColumnLayoutDialog } from '@/components/conveyance/column-layout-dialog'
 import {
   ALL_CONVEYANCE_COLUMNS,
@@ -325,9 +329,6 @@ export function ConveyanceVerificationModule({
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, { approvedAmount: string; note: string }>>({})
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bulkPayOpen, setBulkPayOpen] = useState(false)
-  const [bulkPayNote, setBulkPayNote] = useState('')
-  const [bulkPaying, setBulkPaying] = useState(false)
-  const [bulkPayForm, setBulkPayForm] = useState<PaymentFormState>(INITIAL_PAYMENT_FORM_STATE)
   const [singlePayForm, setSinglePayForm] = useState<PaymentFormState>(INITIAL_PAYMENT_FORM_STATE)
   const [accountsSettingsOpen, setAccountsSettingsOpen] = useState(false)
   const [paymentLogOpen, setPaymentLogOpen] = useState(false)
@@ -641,46 +642,6 @@ export function ConveyanceVerificationModule({
     }
     setReviewDialog((prev) => ({ ...prev, open: false }))
     await submitVerificationAction(request, action, note, approvedAmount, resolvedPaymentDetails)
-  }
-
-  const handleBulkMarkPaid = async () => {
-    if (selectedEligibleRequests.length === 0) return
-    const parsedPayment = parseConveyancePaymentDetails(bulkPayForm, savedPaymentAccounts)
-    if (!parsedPayment.ok) {
-      toast.error(parsedPayment.error)
-      return
-    }
-    setBulkPaying(true)
-    try {
-      const response = await fetch('/api/conveyance/bulk-pay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ids: selectedEligibleRequests.map((r) => r.id),
-          accountsNote: bulkPayNote.trim() || undefined,
-          paymentDetails: parsedPayment.details,
-        }),
-      })
-      const data = await response.json()
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || 'Could not mark selected requests as paid')
-      }
-      toast.success(
-        `Marked ${data.updatedCount} conveyance ${data.updatedCount === 1 ? 'request' : 'requests'} as paid.`,
-      )
-      setSelectedIds([])
-      setBulkPayNote('')
-      setBulkPayOpen(false)
-      await load()
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : 'Could not mark selected requests as paid',
-      )
-    } finally {
-      setBulkPaying(false)
-    }
   }
 
   const exportPdf = async () => {
@@ -1898,19 +1859,6 @@ export function ConveyanceVerificationModule({
                             </>
                           )}
 
-                          {req.status === 'APPROVED' && permissions?.canMarkPaid && (
-                            <Button
-                              size="sm"
-                              disabled={isWorking}
-                              onClick={() => openActionDialog(req, 'PAID')}
-                              className="h-8 gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-serif font-bold shadow-xs"
-                              title="Mark this approved conveyance request as paid"
-                            >
-                              <Wallet className="h-3.5 w-3.5" />
-                              <span>Mark Paid</span>
-                            </Button>
-                          )}
-
                           {req.status === 'APPROVED' && (permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
                             <Button
                               size="sm"
@@ -2030,7 +1978,6 @@ export function ConveyanceVerificationModule({
                       size="sm"
                       className="h-7 px-2.5 text-xs"
                       onClick={() => setSelectedIds([])}
-                      disabled={bulkPaying}
                     >
                       Clear
                     </Button>
@@ -2038,15 +1985,10 @@ export function ConveyanceVerificationModule({
                       type="button"
                       size="sm"
                       className="h-7 gap-1.5 px-3 text-xs"
-                      onClick={() => {
-                        setBulkPayNote('')
-                        setBulkPayForm(INITIAL_PAYMENT_FORM_STATE)
-                        setBulkPayOpen(true)
-                      }}
-                      disabled={bulkPaying}
+                      onClick={() => setBulkPayOpen(true)}
                     >
                       <Wallet className="h-3.5 w-3.5" />
-                      <span>Mark Selected as Paid ({selectedEligibleRequests.length})</span>
+                      <span>Mark Paid ({selectedEligibleRequests.length})</span>
                     </Button>
                   </div>
                 </div>
@@ -2354,36 +2296,19 @@ export function ConveyanceVerificationModule({
                           </>
                         )}
 
-                        {req.status === 'APPROVED' && (permissions?.canMarkPaid || ((permissions?.isAccounts || permissions?.isPc) && !isOwnRequest)) && (
+                        {req.status === 'APPROVED' && (permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
                           <div className="flex items-center gap-2 w-full">
-                            {permissions?.canMarkPaid && (
-                              <Button
-                                size="sm"
-                                disabled={isWorking}
-                                onClick={() => openActionDialog(req, 'PAID', draft.note)}
-                                className="h-8 flex-1 gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                              >
-                                {isWorking ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Wallet className="h-3.5 w-3.5" />
-                                )}
-                                <span>Mark Paid</span>
-                              </Button>
-                            )}
-                            {(permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={isWorking}
-                                onClick={() => openActionDialog(req, 'REJECTED', draft.note)}
-                                className="h-8 gap-1 text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
-                                title="Reject approved request"
-                              >
-                                <XCircle className="h-3.5 w-3.5" />
-                                <span>Reject</span>
-                              </Button>
-                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isWorking}
+                              onClick={() => openActionDialog(req, 'REJECTED', draft.note)}
+                              className="h-8 gap-1 text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
+                              title="Reject approved request"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              <span>Reject</span>
+                            </Button>
                           </div>
                         )}
 
@@ -2834,22 +2759,6 @@ export function ConveyanceVerificationModule({
                                         <span>Reject</span>
                                       </Button>
                                     </>
-                                  )}
-
-                                  {req.status === 'APPROVED' && permissions?.canMarkPaid && (
-                                    <Button
-                                      size="sm"
-                                      disabled={isWorking}
-                                      onClick={() => openActionDialog(req, 'PAID', draft.note)}
-                                      className="h-7 px-2.5 gap-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                                    >
-                                      {isWorking ? (
-                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                      ) : (
-                                        <Wallet className="h-3 w-3" />
-                                      )}
-                                      <span>Mark Paid</span>
-                                    </Button>
                                   )}
 
                                   {req.status === 'APPROVED' && (permissions?.isAccounts || permissions?.isPc) && !isOwnRequest && (
@@ -3477,95 +3386,32 @@ export function ConveyanceVerificationModule({
         </DialogContent>
       </Dialog>
 
-      {/* Bulk Mark Paid Confirmation Dialog */}
-      <Dialog
+      <ConveyanceOtpPaymentDialog
         open={bulkPayOpen}
-        onOpenChange={(open) => {
-          if (!bulkPaying) setBulkPayOpen(open)
+        onOpenChange={(next) => {
+          setBulkPayOpen(next)
+          if (!next) {
+            setSelectedIds([])
+          }
         }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Wallet className="h-5 w-5 text-primary" />
-              <span>Mark {selectedEligibleRequests.length} Requests as Paid</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Confirm disbursement for all selected approved conveyance requests.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 text-xs">
-            <div className="rounded-lg border bg-muted/40 p-3 space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Selected requests:</span>
-                <strong className="font-mono text-foreground">
-                  {selectedEligibleRequests.length}
-                </strong>
-              </div>
-              <div className="flex justify-between border-t pt-1.5">
-                <span className="text-muted-foreground">Total approved payout:</span>
-                <strong className="font-mono text-primary">
-                  {money(selectedTotalAmount)}
-                </strong>
-              </div>
-            </div>
-
-            <PaymentMethodFields
-              value={bulkPayForm}
-              onChange={setBulkPayForm}
-              accounts={savedPaymentAccounts}
-              onOpenSettings={() => setAccountsSettingsOpen(true)}
-              disabled={bulkPaying}
-            />
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
-                Accounts Note (optional, applied to selected)
-              </label>
-              <Textarea
-                rows={2}
-                value={bulkPayNote}
-                onChange={(e) => setBulkPayNote(e.target.value)}
-                placeholder="e.g., Disbursed via cash/bank batch..."
-                maxLength={500}
-                disabled={bulkPaying}
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setBulkPayOpen(false)}
-              disabled={bulkPaying}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => void handleBulkMarkPaid()}
-              disabled={bulkPaying || selectedEligibleRequests.length === 0}
-              className="gap-1.5"
-            >
-              {bulkPaying ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Processing...</span>
-                </>
-              ) : (
-                <>
-                  <Wallet className="h-3.5 w-3.5" />
-                  <span>Confirm Mark Paid</span>
-                </>
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        requests={selectedEligibleRequests.map(
+          (r): OtpShortlistRequest => ({
+            id: r.id,
+            requesterId: r.requesterId,
+            requesterName: r.requester.fullName,
+            voucherNo: r.voucherNo,
+            clientName: r.clientName,
+            clientLocation: r.clientLocation,
+            amount: r.amount,
+            approvedAmount: r.approvedAmount,
+          }),
+        )}
+        accounts={savedPaymentAccounts}
+        onOpenSettings={() => setAccountsSettingsOpen(true)}
+        onCompleted={async () => {
+          await load()
+        }}
+      />
 
       <PaymentAccountsSettingsDialog
         open={accountsSettingsOpen}

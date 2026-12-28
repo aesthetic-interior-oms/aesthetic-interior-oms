@@ -36,6 +36,7 @@ import {
 } from '@/components/conveyance/conveyance-companions-field'
 import { ConveyanceProjectClientFields } from '@/components/conveyance/project-client-selector'
 import type { ConveyanceProjectClientItem } from '@/lib/conveyance-project-clients'
+import type { ActivePaymentOtp } from '@/components/conveyance/conveyance-otp-alert-modal'
 
 type BillDraft = { date: string; from: string; to: string; mode: string; purpose: string; amount: string }
 type BillRow = Omit<BillDraft, 'amount'> & { amount: number; id: string }
@@ -102,6 +103,7 @@ export default function ConveyancePage() {
   const [members, setMembers] = useState<ConveyanceMemberOption[]>([])
   const [projectClients, setProjectClients] = useState<ConveyanceProjectClientItem[]>([])
   const [projectClientsLoading, setProjectClientsLoading] = useState(true)
+  const [activeOtps, setActiveOtps] = useState<ActivePaymentOtp[]>([])
   const [bills, setBills] = useState<BillDraft[]>([blankBill()])
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingRequest, setEditingRequest] = useState<RequestRow | null>(null)
@@ -266,9 +268,10 @@ export default function ConveyancePage() {
       setProjectClientsLoading(true)
       try {
         const params = new URLSearchParams({ startDate: nextRange.start, endDate: nextRange.end })
-        const [response, projectClientsResponse] = await Promise.all([
+        const [response, projectClientsResponse, otpResponse] = await Promise.all([
           fetch(`/api/conveyance?${params}`),
           fetch('/api/conveyance/project-clients', { cache: 'no-store' }),
+          fetch('/api/conveyance/payment-otp', { cache: 'no-store' }),
         ])
         const data = await response.json()
         if (!response.ok || !data.success) throw new Error(data.error || 'Could not load conveyance history')
@@ -281,6 +284,12 @@ export default function ConveyancePage() {
           const pcData = await projectClientsResponse.json().catch(() => null)
           if (pcData?.success && Array.isArray(pcData.activeItems)) {
             setProjectClients(pcData.activeItems)
+          }
+        }
+        if (otpResponse.ok) {
+          const otpData = await otpResponse.json().catch(() => null)
+          if (otpData?.success && Array.isArray(otpData.otps)) {
+            setActiveOtps(otpData.otps)
           }
         }
       } catch (error) {
@@ -576,6 +585,53 @@ export default function ConveyancePage() {
           </Button>
         </div>
       </div>
+
+      {/* Active Payment Confirmation OTP Banner */}
+      {activeOtps.length > 0 && (
+        <section className="space-y-3" aria-label="Active Payment Confirmation OTP">
+          {activeOtps.map((otp) => (
+            <div
+              key={otp.id}
+              className="rounded-xl border-2 border-amber-300 bg-amber-50/90 p-4 shadow-sm dark:border-amber-700 dark:bg-amber-950/40"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                    Conveyance Payment OTP Active
+                  </div>
+                  <p className="text-xs text-amber-900/90 dark:text-amber-100/90">
+                    Share this 4-digit OTP with Accounts (<strong className="font-semibold">{otp.generatedByName}</strong>) to confirm receiving{' '}
+                    <strong className="font-mono">{money(otp.totalAmount)}</strong> for {otp.requests.length}{' '}
+                    {otp.requests.length === 1 ? 'request' : 'requests'}. Expires at{' '}
+                    {new Date(otp.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+                  </p>
+                </div>
+                <div className="shrink-0 self-start sm:self-center rounded-lg border-2 border-amber-400 bg-white px-4 py-1.5 font-mono text-2xl font-black tracking-[0.35em] text-amber-900 dark:border-amber-600 dark:bg-zinc-900 dark:text-amber-200">
+                  {otp.code}
+                </div>
+              </div>
+              {otp.requests.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {otp.requests.map((r) => (
+                    <span
+                      key={r.id}
+                      className="inline-flex items-center gap-1.5 rounded border border-amber-200 bg-white/80 px-2 py-0.5 text-[11px] text-slate-700 dark:border-amber-800 dark:bg-zinc-900/70 dark:text-zinc-200"
+                    >
+                      <span className="font-mono font-semibold">
+                        {r.voucherNo || `CHQ-${r.id.slice(-6).toUpperCase()}`}
+                      </span>
+                      <span>· {r.clientName}</span>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {money(r.approvedAmount ?? r.amount)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* ============================================================ */}
       {/* IN-PAGE SECTION: REALISTIC BANK CHEQUE BOOK SUBMISSION FORM  */}

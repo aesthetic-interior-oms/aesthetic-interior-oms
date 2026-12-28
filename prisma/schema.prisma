@@ -226,6 +226,8 @@ model User {
   vendorAgreementsCreated     VendorAgreement[]          @relation("VendorAgreementCreatedBy")
   conveyanceRequests          ConveyanceRequest[]         @relation("ConveyanceRequester")
   conveyanceReviewed          ConveyanceRequest[]         @relation("ConveyanceReviewer")
+  conveyanceOtpsReceived      ConveyancePaymentOtp[]      @relation("ConveyanceOtpRecipient")
+  conveyanceOtpsGenerated     ConveyancePaymentOtp[]      @relation("ConveyanceOtpGenerator")
   conveyanceCompanions        ConveyanceCompanion[]       @relation("ConveyanceCompanionUser")
   conveyanceAuditLogs         ConveyanceAuditLog[]
   requisitionAmendmentsRequested RequisitionAmendment[]  @relation("RequisitionAmendmentRequestedBy")
@@ -1025,6 +1027,26 @@ model ConveyanceRequest {
   @@index([status, createdAt])
 }
 
+model ConveyancePaymentOtp {
+  id            String    @id @default(cuid())
+  code          String
+  recipientId   String
+  generatedById String
+  requestIds    String[]  @default([])
+  totalAmount   Float
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  expiresAt     DateTime
+  verifiedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  recipient     User      @relation("ConveyanceOtpRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  generatedBy   User      @relation("ConveyanceOtpGenerator", fields: [generatedById], references: [id], onDelete: Restrict)
+
+  @@index([recipientId, status, expiresAt])
+  @@index([generatedById, createdAt])
+}
+
 model ConveyanceCompanion {
   id        String            @id @default(cuid())
   requestId String
@@ -1488,6 +1510,7 @@ enum NotificationType {
   PO_DELIVERY_OVERDUE
   PO_DELIVERY_RESCHEDULED
   VISIT_POTENTIAL_FOLLOWUP
+  CONVEYANCE_PAYMENT_OTP
 }
 
 enum TransactionType {
