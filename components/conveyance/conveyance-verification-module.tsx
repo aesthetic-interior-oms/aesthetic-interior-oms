@@ -18,7 +18,9 @@ import {
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { DateRangePicker } from '@/components/ui/date-range-picker'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { CONVEYANCE_MODES } from '@/lib/conveyance-bills'
+import type { ConveyanceProjectClientItem } from '@/lib/conveyance-project-clients'
 import {
   EMPTY_PAYMENT_ACCOUNTS_CONFIG,
   formatPaymentMethodLabel,
@@ -51,6 +53,7 @@ import {
   Building2,
   Calendar,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -63,6 +66,7 @@ import {
   Filter,
   History,
   LayoutGrid,
+  Link2,
   List,
   Loader2,
   MapPin,
@@ -190,6 +194,7 @@ type Payload = {
   monthGroups: Array<{ month: string; dates: DateGroup[] }>
   statusCounts?: Record<string, number>
   paymentAccounts?: ConveyancePaymentAccountsConfig | null
+  projectClients?: ConveyanceProjectClientItem[]
   permissions?: Permissions
 }
 
@@ -289,6 +294,22 @@ export function ConveyanceVerificationModule({
   const [voucher, setVoucher] = useState('')
   const [status, setStatus] = useState(initialStatus)
   const [searchQuery, setSearchQuery] = useState('')
+  const [projectFilter, setProjectFilter] = useState<string>('ALL')
+  const [projectFilterOpen, setProjectFilterOpen] = useState(false)
+  const [projectFilterQuery, setProjectFilterQuery] = useState('')
+  const [assignProjectDialog, setAssignProjectDialog] = useState<{
+    open: boolean
+    request: ConveyanceRow | null
+    selectedItemId: string
+    query: string
+    saving: boolean
+  }>({
+    open: false,
+    request: null,
+    selectedItemId: '',
+    query: '',
+    saving: false,
+  })
   const [payload, setPayload] = useState<Payload | null>(null)
   const [loading, setLoading] = useState(true)
   const [workingId, setWorkingId] = useState('')
@@ -723,11 +744,115 @@ export function ConveyanceVerificationModule({
     })
   }, [rawRequests, permissions?.isAccounts, permissions?.currentUserId])
 
-  // Client-side text search
+  const projectClients = useMemo(
+    () => payload?.projectClients ?? [],
+    [payload?.projectClients],
+  )
+
+  const selectedProjectFilterItem = useMemo(
+    () => projectClients.find((item) => item.id === projectFilter) ?? null,
+    [projectClients, projectFilter],
+  )
+
+  const isMatchedToProjectList = useCallback(
+    (req: ConveyanceRow) => {
+      const pName = req.clientName.trim().toLowerCase()
+      const cName = req.clientLocation.trim().toLowerCase()
+      return projectClients.some(
+        (item) =>
+          item.projectName.trim().toLowerCase() === pName &&
+          item.clientName.trim().toLowerCase() === cName,
+      )
+    },
+    [projectClients],
+  )
+
+  const openAssignProjectDialog = (req: ConveyanceRow) => {
+    const pName = req.clientName.trim().toLowerCase()
+    const cName = req.clientLocation.trim().toLowerCase()
+    const currentMatch = projectClients.find(
+      (item) =>
+        item.projectName.trim().toLowerCase() === pName &&
+        item.clientName.trim().toLowerCase() === cName,
+    )
+    setAssignProjectDialog({
+      open: true,
+      request: req,
+      selectedItemId: currentMatch?.id ?? '',
+      query: '',
+      saving: false,
+    })
+  }
+
+  const submitAssignProject = async () => {
+    if (!assignProjectDialog.request) return
+    const selected = projectClients.find(
+      (item) => item.id === assignProjectDialog.selectedItemId,
+    )
+    if (!selected) {
+      toast.error('Please select a project from the list.')
+      return
+    }
+    setAssignProjectDialog((prev) => ({ ...prev, saving: true }))
+    try {
+      const response = await fetch(
+        `/api/conveyance/${assignProjectDialog.request.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'ASSIGN_PROJECT',
+            clientName: selected.projectName,
+            clientLocation: selected.clientName,
+          }),
+        },
+      )
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || 'Could not connect conveyance request to project')
+      }
+      toast.success(
+        `Connected to "${selected.projectName}" (${selected.clientName})`,
+      )
+      setAssignProjectDialog({
+        open: false,
+        request: null,
+        selectedItemId: '',
+        query: '',
+        saving: false,
+      })
+      await load()
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Could not connect conveyance request to project',
+      )
+      setAssignProjectDialog((prev) => ({ ...prev, saving: false }))
+    }
+  }
+
+  // Client-side project filter & text search
   const filteredRequests = useMemo(() => {
-    if (!searchQuery.trim()) return requests
+    let list = requests
+
+    if (permissions?.isAccounts && projectFilter !== 'ALL') {
+      if (projectFilter === 'UNASSIGNED') {
+        list = list.filter((r) => !isMatchedToProjectList(r))
+      } else if (selectedProjectFilterItem) {
+        const targetProject = selectedProjectFilterItem.projectName.trim().toLowerCase()
+        const targetClient = selectedProjectFilterItem.clientName.trim().toLowerCase()
+        list = list.filter(
+          (r) =>
+            r.clientName.trim().toLowerCase() === targetProject &&
+            r.clientLocation.trim().toLowerCase() === targetClient,
+        )
+      }
+    }
+
+    if (!searchQuery.trim()) return list
     const q = searchQuery.toLowerCase().trim()
-    return requests.filter(
+    return list.filter(
       (r) =>
         r.requester.fullName.toLowerCase().includes(q) ||
         r.clientName.toLowerCase().includes(q) ||
@@ -743,7 +868,14 @@ export function ConveyanceVerificationModule({
             b.purpose.toLowerCase().includes(q),
         ),
     )
-  }, [requests, searchQuery])
+  }, [
+    requests,
+    permissions?.isAccounts,
+    projectFilter,
+    selectedProjectFilterItem,
+    isMatchedToProjectList,
+    searchQuery,
+  ])
 
   // Count pending items
   const pendingCount = useMemo(() => {
@@ -1087,7 +1219,11 @@ export function ConveyanceVerificationModule({
             </div>
           </div>
 
-          <div className="grid gap-3 pt-2 border-t sm:grid-cols-2 lg:grid-cols-5">
+          <div
+            className={`grid gap-3 pt-2 border-t sm:grid-cols-2 ${
+              permissions?.isAccounts ? 'lg:grid-cols-6' : 'lg:grid-cols-5'
+            }`}
+          >
             <label className="space-y-1 text-xs font-medium text-muted-foreground">
               <span>Date Filter By</span>
               <select
@@ -1171,6 +1307,120 @@ export function ConveyanceVerificationModule({
                 className="h-9 text-xs"
               />
             </label>
+
+            {permissions?.isAccounts && (
+              <div className="space-y-1 text-xs font-medium text-muted-foreground">
+                <span>Project</span>
+                <Popover
+                  open={projectFilterOpen}
+                  onOpenChange={(next) => {
+                    setProjectFilterOpen(next)
+                    if (!next) setProjectFilterQuery('')
+                  }}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-background px-3 text-left text-xs font-normal text-foreground hover:bg-muted/40"
+                    >
+                      <span className="truncate">
+                        {projectFilter === 'ALL'
+                          ? 'All projects'
+                          : projectFilter === 'UNASSIGNED'
+                            ? 'Unassigned (Old Requests)'
+                            : selectedProjectFilterItem
+                              ? `${selectedProjectFilterItem.projectName} (${selectedProjectFilterItem.clientName})`
+                              : 'All projects'}
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-[300px] p-0">
+                    <div className="flex items-center gap-2 border-b px-3 py-2">
+                      <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <Input
+                        value={projectFilterQuery}
+                        onChange={(e) => setProjectFilterQuery(e.target.value)}
+                        placeholder="Search project or client..."
+                        className="h-7 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
+                      />
+                    </div>
+                    <div className="max-h-64 overflow-y-auto p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProjectFilter('ALL')
+                          setProjectFilterOpen(false)
+                        }}
+                        className={`flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs hover:bg-muted ${
+                          projectFilter === 'ALL' ? 'bg-muted font-semibold' : ''
+                        }`}
+                      >
+                        <span>All projects</span>
+                        {projectFilter === 'ALL' && (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProjectFilter('UNASSIGNED')
+                          setProjectFilterOpen(false)
+                        }}
+                        className={`flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs hover:bg-muted ${
+                          projectFilter === 'UNASSIGNED'
+                            ? 'bg-muted font-semibold text-amber-700 dark:text-amber-300'
+                            : 'text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        <span>Unassigned (Not in project list)</span>
+                        {projectFilter === 'UNASSIGNED' && (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        )}
+                      </button>
+                      <div className="my-1 border-t" />
+                      {projectClients
+                        .filter((item) => {
+                          const q = projectFilterQuery.trim().toLowerCase()
+                          if (!q) return true
+                          return (
+                            item.projectName.toLowerCase().includes(q) ||
+                            item.clientName.toLowerCase().includes(q)
+                          )
+                        })
+                        .map((item) => {
+                          const selected = projectFilter === item.id
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setProjectFilter(item.id)
+                                setProjectFilterOpen(false)
+                              }}
+                              className={`flex w-full items-start justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs hover:bg-muted ${
+                                selected ? 'bg-muted' : ''
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-medium text-foreground">
+                                  {item.projectName}
+                                </div>
+                                <div className="truncate text-[11px] text-muted-foreground">
+                                  Client: {item.clientName}
+                                </div>
+                              </div>
+                              {selected && (
+                                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              )}
+                            </button>
+                          )
+                        })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -1416,6 +1666,21 @@ export function ConveyanceVerificationModule({
                                 <User className="h-3 w-3 text-slate-400 shrink-0" />
                                 {req.clientLocation}
                               </span>
+                              {permissions?.isAccounts && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAssignProjectDialog(req)}
+                                  className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors ${
+                                    isMatchedToProjectList(req)
+                                      ? 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                                      : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                                  }`}
+                                  title="Connect this conveyance request to a project from the Project & Client list"
+                                >
+                                  <Link2 className="h-2.5 w-2.5" />
+                                  <span>{isMatchedToProjectList(req) ? 'Change Project' : 'Connect Project'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2297,6 +2562,23 @@ export function ConveyanceVerificationModule({
                                     title={`Connected to Permanent Site Work: ${req.linkedSiteWork.leadName}`}
                                   >
                                     <span className="truncate">Site Work: {req.linkedSiteWork.leadName}</span>
+                                  </div>
+                                )}
+                                {permissions?.isAccounts && (
+                                  <div className="mt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => openAssignProjectDialog(req)}
+                                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors ${
+                                        isMatchedToProjectList(req)
+                                          ? 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                                          : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                                      }`}
+                                      title="Connect this conveyance request to a project from the Project & Client list"
+                                    >
+                                      <Link2 className="h-2.5 w-2.5" />
+                                      <span>{isMatchedToProjectList(req) ? 'Change Project' : 'Connect Project'}</span>
+                                    </button>
                                   </div>
                                 )}
                               </td>
@@ -3203,6 +3485,157 @@ export function ConveyanceVerificationModule({
         layoutConfig={layoutConfig}
         onSaveLayoutConfig={saveLayoutConfig}
       />
+
+      <Dialog
+        open={assignProjectDialog.open}
+        onOpenChange={(open) => {
+          if (!open && !assignProjectDialog.saving) {
+            setAssignProjectDialog({
+              open: false,
+              request: null,
+              selectedItemId: '',
+              query: '',
+              saving: false,
+            })
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Link2 className="h-4 w-4 text-primary" />
+              <span>Connect Conveyance to Project</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Select a project from the Project & Client list to organize this conveyance request.
+            </DialogDescription>
+          </DialogHeader>
+
+          {assignProjectDialog.request && (
+            <div className="space-y-3">
+              <div className="rounded-md border bg-muted/40 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-foreground">
+                    {assignProjectDialog.request.requester.fullName}
+                  </span>
+                  <span className="font-mono font-bold text-foreground">
+                    {money(assignProjectDialog.request.approvedAmount ?? assignProjectDialog.request.amount)}
+                  </span>
+                </div>
+                <div className="text-muted-foreground">
+                  Current: <strong className="text-foreground">{assignProjectDialog.request.clientName}</strong> · {assignProjectDialog.request.clientLocation}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <Input
+                    value={assignProjectDialog.query}
+                    onChange={(e) =>
+                      setAssignProjectDialog((prev) => ({
+                        ...prev,
+                        query: e.target.value,
+                      }))
+                    }
+                    placeholder="Search project or client name..."
+                    className="h-8 pl-8 text-xs"
+                  />
+                </div>
+
+                <div className="max-h-64 overflow-y-auto rounded-md border p-1 space-y-0.5">
+                  {projectClients.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-muted-foreground">
+                      No active projects in the Project & Client list.
+                    </div>
+                  ) : (
+                    projectClients
+                      .filter((item) => {
+                        const q = assignProjectDialog.query.trim().toLowerCase()
+                        if (!q) return true
+                        return (
+                          item.projectName.toLowerCase().includes(q) ||
+                          item.clientName.toLowerCase().includes(q)
+                        )
+                      })
+                      .map((item) => {
+                        const isSelected = assignProjectDialog.selectedItemId === item.id
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() =>
+                              setAssignProjectDialog((prev) => ({
+                                ...prev,
+                                selectedItemId: item.id,
+                              }))
+                            }
+                            className={`flex w-full items-start justify-between gap-2 rounded-sm px-2.5 py-2 text-left text-xs transition-colors ${
+                              isSelected
+                                ? 'bg-primary/10 text-foreground ring-1 ring-primary/30'
+                                : 'hover:bg-muted'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-semibold text-foreground">
+                                {item.projectName}
+                              </div>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                Client: {item.clientName}
+                              </div>
+                            </div>
+                            {isSelected && (
+                              <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                            )}
+                          </button>
+                        )
+                      })
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={assignProjectDialog.saving}
+              onClick={() =>
+                setAssignProjectDialog({
+                  open: false,
+                  request: null,
+                  selectedItemId: '',
+                  query: '',
+                  saving: false,
+                })
+              }
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={assignProjectDialog.saving || !assignProjectDialog.selectedItemId}
+              onClick={() => void submitAssignProject()}
+              className="gap-1.5"
+            >
+              {assignProjectDialog.saving ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Connecting...</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>Connect Project</span>
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

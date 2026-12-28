@@ -5,6 +5,7 @@ import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, is
 import { parseConveyanceBills, parseConveyanceCompanions, takaAmountInWords } from '@/lib/conveyance-bills'
 import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
+import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
@@ -19,6 +20,75 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   const { id } = await context.params
   const body = await request.json().catch(() => null)
   const status = body?.status
+
+  // Accounts action: connect an existing/old conveyance request to a project from the project list
+  if (status === undefined && body?.action === 'ASSIGN_PROJECT') {
+    if (!isConveyanceAccounts(actor)) {
+      return NextResponse.json(
+        { success: false, error: 'Only Accounts or Admin can connect a conveyance request to a project.' },
+        { status: 403 },
+      )
+    }
+
+    const current = await prisma.conveyanceRequest.findUnique({
+      where: { id },
+      include: {
+        bills: { orderBy: { date: 'asc' } },
+        companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+      },
+    })
+    if (!current) return NextResponse.json({ success: false, error: 'Request not found.' }, { status: 404 })
+
+    const rawProjectName = typeof body?.clientName === 'string' ? body.clientName.trim() : ''
+    const rawClientName = typeof body?.clientLocation === 'string' ? body.clientLocation.trim() : ''
+    if (!rawProjectName || !rawClientName) {
+      return NextResponse.json(
+        { success: false, error: 'Select a valid project and client from the list.' },
+        { status: 400 },
+      )
+    }
+
+    const savedList = await getSavedProjectClientsList()
+    const matched = savedList.find(
+      (item) =>
+        item.isActive &&
+        item.projectName.trim().toLowerCase() === rawProjectName.toLowerCase() &&
+        item.clientName.trim().toLowerCase() === rawClientName.toLowerCase(),
+    )
+    if (!matched) {
+      return NextResponse.json(
+        { success: false, error: 'Selected project and client was not found in the active project list.' },
+        { status: 400 },
+      )
+    }
+
+    const beforeData = JSON.parse(JSON.stringify(current))
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.conveyanceRequest.update({
+        where: { id },
+        data: {
+          clientName: matched.projectName,
+          clientLocation: matched.clientName,
+        },
+        include: {
+          bills: { orderBy: { date: 'asc' } },
+          companions: { select: { id: true, userId: true, name: true }, orderBy: { createdAt: 'asc' } },
+        },
+      })
+      await tx.conveyanceAuditLog.create({
+        data: {
+          requestId: id,
+          actorId: actor.id,
+          action: 'PROJECT_ASSIGNED',
+          beforeData,
+          afterData: JSON.parse(JSON.stringify(row)),
+        },
+      })
+      return row
+    })
+
+    return NextResponse.json({ success: true, request: updated })
+  }
 
   // Owner edit flow (when status is not being changed)
   if (status === undefined) {

@@ -389,6 +389,7 @@ export async function GET(request: NextRequest) {
     monthGroups: [...monthGroups.entries()].map(([month, dates]) => ({ month, dates })),
     statusCounts,
     paymentAccounts,
+    projectClients: projectClients.filter((item) => item.isActive),
     permissions: {
       canApprove: canVerifyConveyance(actor),
       canMarkPaid: isConveyanceAccounts(actor),
