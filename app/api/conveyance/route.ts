@@ -9,6 +9,7 @@ import {
   isConveyanceAccounts,
   isProcurementMemberRequester,
   isProjectCoordinator,
+  isProjectCoordinatorRequester,
   isProtectedConveyanceRequester,
   isRequisitionLeader,
   isVisitTeamLeader,
@@ -43,8 +44,11 @@ export async function GET(request: NextRequest) {
       : 'transportation'
   const billWhere: Prisma.ConveyanceBillWhereInput =
     dateBy === 'transportation' ? { date } : {}
+  const isAccountsActor = isConveyanceAccounts(actor)
+  const isPcActor = isProjectCoordinator(actor)
+
   const nonAccountsAuditExclusion: Prisma.ConveyanceRequestWhereInput =
-    manage && !isConveyanceAccounts(actor)
+    manage && !isAccountsActor
       ? {
           requesterId: { not: actor.id },
           requester: {
@@ -67,20 +71,22 @@ export async function GET(request: NextRequest) {
                     none: {
                       role: {
                         name: {
-                          in: [
-                            'PROJECT_COORDINATOR',
-                            'PROJECT_CORDINATOR',
-                            'PROCUREMENT_TEAM_LEADER',
-                            'PROCUREMENT_LEADER',
-                            'REQUISITION_LEADER',
-                            'REQUISITION_TEAM_LEADER',
-                            'BOQ_TEAM_LEADER',
-                            'BOQ_LEADER',
-                            'VISIT_TEAM_LEADER',
-                            'VISIT_TEAM_CO_LEADER',
-                            'LEADER',
-                            'TEAM_LEADER',
-                          ],
+                          in: isPcActor
+                            ? ['PROJECT_COORDINATOR', 'PROJECT_CORDINATOR']
+                            : [
+                                'PROJECT_COORDINATOR',
+                                'PROJECT_CORDINATOR',
+                                'PROCUREMENT_TEAM_LEADER',
+                                'PROCUREMENT_LEADER',
+                                'REQUISITION_LEADER',
+                                'REQUISITION_TEAM_LEADER',
+                                'BOQ_TEAM_LEADER',
+                                'BOQ_LEADER',
+                                'VISIT_TEAM_LEADER',
+                                'VISIT_TEAM_CO_LEADER',
+                                'LEADER',
+                                'TEAM_LEADER',
+                              ],
                           mode: 'insensitive',
                         },
                       },
@@ -121,16 +127,15 @@ export async function GET(request: NextRequest) {
     where.status = 'PAID'
   }
 
-  const isAccountsActor = isConveyanceAccounts(actor)
   const isProcurementLeaderOnly =
     !isAccountsActor &&
     isRequisitionLeader(actor) &&
-    !isProjectCoordinator(actor) &&
+    !isPcActor &&
     !isBoqTeamLeader(actor)
   const isVisitTeamLeaderOnly =
     !isAccountsActor &&
     isVisitTeamLeader(actor) &&
-    !isProjectCoordinator(actor) &&
+    !isPcActor &&
     !isBoqTeamLeader(actor) &&
     !isRequisitionLeader(actor)
 
@@ -194,7 +199,11 @@ export async function GET(request: NextRequest) {
   const rawRequests =
     manage && !isAccountsActor
       ? rawRequestsDb.filter((r) => {
-          if (r.requesterId === actor.id || isProtectedConveyanceRequester(r.requester)) {
+          if (r.requesterId === actor.id) return false
+          if (isPcActor) {
+            return !isProjectCoordinatorRequester(r.requester)
+          }
+          if (isProtectedConveyanceRequester(r.requester)) {
             return false
           }
           if (isProcurementLeaderOnly) {
@@ -210,7 +219,11 @@ export async function GET(request: NextRequest) {
     manage && !isAccountsActor
       ? rawUsers
           .filter((u) => {
-            if (u.id === actor.id || isProtectedConveyanceRequester(u as Parameters<typeof isProtectedConveyanceRequester>[0])) return false
+            if (u.id === actor.id) return false
+            if (isPcActor) {
+              return !isProjectCoordinatorRequester(u as Parameters<typeof isProjectCoordinatorRequester>[0])
+            }
+            if (isProtectedConveyanceRequester(u as Parameters<typeof isProtectedConveyanceRequester>[0])) return false
             if (isProcurementLeaderOnly) return isProcurementMemberRequester(u as Parameters<typeof isProcurementMemberRequester>[0])
             if (isVisitTeamLeaderOnly) return isVisitTeamMemberRequester(u as Parameters<typeof isVisitTeamMemberRequester>[0])
             return true

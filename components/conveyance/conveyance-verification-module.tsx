@@ -703,6 +703,9 @@ export function ConveyanceVerificationModule({
       const isPc =
         depts.some((d) => d.includes('PROJECT_COORDINATOR') || d.includes('PROJECT_CORDINATOR')) ||
         roles.some((role) => role.includes('PROJECT_COORDINATOR') || role.includes('PROJECT_CORDINATOR'))
+      if (permissions?.isPc) {
+        return !isPc
+      }
       const isBoqLeader =
         roles.includes('BOQ_TEAM_LEADER') ||
         roles.includes('BOQ_LEADER') ||
@@ -717,7 +720,7 @@ export function ConveyanceVerificationModule({
           roles.some((role) => role === 'LEADER' || role === 'TEAM_LEADER'))
       return !isPc && !isBoqLeader && !isReqLeader
     })
-  }, [rawRequests, permissions?.isAccounts, permissions?.currentUserId])
+  }, [rawRequests, permissions?.isAccounts, permissions?.isPc, permissions?.currentUserId])
 
   const projectClients = useMemo(
     () => payload?.projectClients ?? [],

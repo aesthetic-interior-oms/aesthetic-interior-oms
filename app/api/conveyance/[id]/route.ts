@@ -263,9 +263,16 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     (requesterDepts.includes('VISIT_TEAM') &&
       (requesterRoles.includes('LEADER') || requesterRoles.includes('TEAM_LEADER')))
 
-  if ((isRequesterPc || isRequesterRequisitionLeader || isRequesterBoqLeader || isRequesterVisitTeamLeader) && !isConveyanceAccounts(actor)) {
+  if (isRequesterPc && !isConveyanceAccounts(actor)) {
     return NextResponse.json(
-      { success: false, error: 'Only Accounts or Admin can review Project Coordinator, Procurement Leader, BOQ Leader, or Visit Team Leader conveyance requests.' },
+      { success: false, error: 'Only Accounts or Admin can review Project Coordinator conveyance requests.' },
+      { status: 403 },
+    )
+  }
+
+  if ((isRequesterRequisitionLeader || isRequesterBoqLeader || isRequesterVisitTeamLeader) && !isConveyanceAccounts(actor) && !isProjectCoordinator(actor)) {
+    return NextResponse.json(
+      { success: false, error: 'Only Accounts, Admin, or Project Coordinator can review leader conveyance requests.' },
       { status: 403 },
     )
   }

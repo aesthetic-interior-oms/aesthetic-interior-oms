@@ -116,6 +116,24 @@ export function canVerifyConveyance(actor: NonNullable<Awaited<ReturnType<typeof
   )
 }
 
+export function isProjectCoordinatorRequester(requester: {
+  userDepartments?: Array<{ department: { name: string } }>
+  userRoles?: Array<{ role: { name: string } }>
+} | null | undefined): boolean {
+  if (!requester) return false
+  const departments = (requester.userDepartments ?? [])
+    .map((row) => normalizeDepartmentName(row.department.name))
+    .filter((name): name is string => Boolean(name))
+  const normRoles = (requester.userRoles ?? [])
+    .map((row) => row.role.name.trim().toUpperCase().replace(/[\s-]+/g, '_'))
+
+  return (
+    departments.includes('PROJECT_CORDINATOR') ||
+    departments.includes('PROJECT_COORDINATOR') ||
+    normRoles.some((r) => r.includes('PROJECT_COORDINATOR') || r.includes('PROJECT_CORDINATOR'))
+  )
+}
+
 export function isProtectedConveyanceRequester(requester: {
   userDepartments?: Array<{ department: { name: string } }>
   userRoles?: Array<{ role: { name: string } }>
@@ -127,10 +145,7 @@ export function isProtectedConveyanceRequester(requester: {
   const roles = (requester.userRoles ?? []).map((row) => row.role.name)
   const normRoles = roles.map((r) => r.trim().toUpperCase().replace(/[\s-]+/g, '_'))
 
-  const isPc =
-    departments.includes('PROJECT_CORDINATOR') ||
-    departments.includes('PROJECT_COORDINATOR') ||
-    normRoles.some((r) => r.includes('PROJECT_COORDINATOR') || r.includes('PROJECT_CORDINATOR'))
+  const isPc = isProjectCoordinatorRequester(requester)
 
   const isVisitLeader =
     hasVisitTeamLeadershipRole(roles) ||
