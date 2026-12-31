@@ -154,6 +154,7 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
   prelaminatedOptions,
   hplBrands,
   docuOptions,
+  onAddNewBoardFinish,
 }: {
   rows: RequisitionItemInput[]
   viewMode: ViewModeType
@@ -189,6 +190,7 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
   prelaminatedOptions?: string[]
   hplBrands?: string[]
   docuOptions?: string[]
+  onAddNewBoardFinish?: (name: string, type: 'BOARD' | 'PRELAMINATED' | 'HPL' | 'DOCU') => Promise<void> | void
 }) {
   const [justCopiedRowIndex, setJustCopiedRowIndex] = useState<number | null>(null)
 
@@ -308,12 +310,6 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                   if (!wpFrontVal) return
                   onUpdateVariant(ri, 'surfaceCodeFinish', wpFrontVal)
                   onUpdateVariant(ri, 'boardBackLaminateType', wpFrontType)
-                  const isChampagne = wpFrontVal.toLowerCase().includes('champaign') || wpFrontVal.toLowerCase().includes('champagne')
-                  if (isChampagne) {
-                    const mrMdf = 'MR MDF Architect Grade Board'
-                    onUpdateVariant(ri, 'baseMaterial', mrMdf)
-                    onChange(ri, 'materialName', mrMdf)
-                  }
                 }
 
                 return (
@@ -343,6 +339,8 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                         groups={BOARD_BASE_MATERIAL_GROUPS}
                         options={boardOptions && boardOptions.length > 0 ? boardOptions : BOARD_BASE_MATERIALS}
                         placeholder="Select base material..."
+                        onAddNew={onAddNewBoardFinish ? (name) => onAddNewBoardFinish(name, 'BOARD') : undefined}
+                        addNewLabel="Add Board"
                       />
                     </td>
 
@@ -371,15 +369,10 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                               prelaminatedOptions={prelaminatedOptions}
                               hplBrands={hplBrands || BOARD_LAMINATE_CATALOG.hplBrands}
                               docuOptions={docuOptions}
+                              onAddNewFinish={onAddNewBoardFinish ? (name, fType) => onAddNewBoardFinish(name, fType === 'DUCO' ? 'DOCU' : fType) : undefined}
                               onChange={(val, fType) => {
                                 onUpdateVariant(ri, 'laminateTopSurface', val)
                                 onUpdateVariant(ri, 'boardLaminateType', fType)
-                                const isChampagne = (val || '').toLowerCase().includes('champaign') || (val || '').toLowerCase().includes('champagne')
-                                if (isChampagne) {
-                                  const mrMdf = 'MR MDF Architect Grade Board'
-                                  onUpdateVariant(ri, 'baseMaterial', mrMdf)
-                                  onChange(ri, 'materialName', mrMdf)
-                                }
                               }}
                               placeholder="Raw Board (None)"
                             />
@@ -415,15 +408,10 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                           prelaminatedOptions={prelaminatedOptions}
                           hplBrands={hplBrands || BOARD_LAMINATE_CATALOG.hplBrands}
                           docuOptions={docuOptions}
+                          onAddNewFinish={onAddNewBoardFinish ? (name, fType) => onAddNewBoardFinish(name, fType === 'DUCO' ? 'DOCU' : fType) : undefined}
                           onChange={(val, fType) => {
                             onUpdateVariant(ri, 'surfaceCodeFinish', val)
                             onUpdateVariant(ri, 'boardBackLaminateType', fType)
-                            const isChampagne = (val || '').toLowerCase().includes('champaign') || (val || '').toLowerCase().includes('champagne')
-                            if (isChampagne) {
-                              const mrMdf = 'MR MDF Architect Grade Board'
-                              onUpdateVariant(ri, 'baseMaterial', mrMdf)
-                              onChange(ri, 'materialName', mrMdf)
-                            }
                           }}
                           isBack={true}
                           frontValue={wpFrontVal}
@@ -1339,6 +1327,8 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                         options={boardOptions && boardOptions.length > 0 ? boardOptions : BOARD_BASE_MATERIALS}
                         placeholder="Select base material..."
                         className={GRID_CELL_BOLD}
+                        onAddNew={onAddNewBoardFinish ? (name) => onAddNewBoardFinish(name, 'BOARD') : undefined}
+                        addNewLabel="Add Board"
                       />
                     </td>
 
@@ -1362,16 +1352,8 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                             const backHpl = cabFrontType === 'HPL' || DEFAULT_CABINET_CATALOG.hplBrands.includes(cabFrontVal)
                             const rowHpl = isFrontHpl || backHpl
                             onUpdateVariant(ri, 'isHplPasting', rowHpl ? 'true' : 'false')
-                            const isChampagne = cabFrontVal.toLowerCase().includes('champaign') || cabFrontVal.toLowerCase().includes('champagne')
-                            if (isChampagne) {
-                              const mrMdf = 'MR MDF Architect Grade Board'
-                              onUpdateVariant(ri, 'baseMaterial', mrMdf)
-                              onUpdateVariant(ri, 'coreSubstrateType', mrMdf)
-                              onChange(ri, 'materialName', rowHpl ? `${mrMdf} HPL Pasting` : mrMdf)
-                            } else {
-                              const baseMat = (attrs.baseMaterial || attrs.coreSubstrateType || item.materialName || 'Board').replace(/\s+HPL\s+Pasting$/i, '')
-                              onChange(ri, 'materialName', rowHpl ? `${baseMat} HPL Pasting` : baseMat)
-                            }
+                            const baseMat = (attrs.baseMaterial || attrs.coreSubstrateType || item.materialName || 'Board').replace(/\s+HPL\s+Pasting$/i, '')
+                            onChange(ri, 'materialName', rowHpl ? `${baseMat} HPL Pasting` : baseMat)
                           }
 
                           return (
@@ -1383,6 +1365,7 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                                   prelaminatedOptions={prelaminatedOptions}
                                   hplBrands={hplBrands || DEFAULT_CABINET_CATALOG.hplBrands}
                                   docuOptions={docuOptions}
+                                  onAddNewFinish={onAddNewBoardFinish ? (name, fType) => onAddNewBoardFinish(name, fType === 'DUCO' ? 'DOCU' : fType) : undefined}
                                   onChange={(val, fType) => {
                                     onUpdateVariant(ri, 'frontLaminateCode', val)
                                     onUpdateVariant(ri, 'frontLaminateType', fType)
@@ -1390,16 +1373,8 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                                     const frontHpl = fType === 'HPL' || DEFAULT_CABINET_CATALOG.hplBrands.includes(val)
                                     const rowHpl = frontHpl || isBackHpl
                                     onUpdateVariant(ri, 'isHplPasting', rowHpl ? 'true' : 'false')
-                                    const isChampagne = (val || '').toLowerCase().includes('champaign') || (val || '').toLowerCase().includes('champagne')
-                                    if (isChampagne) {
-                                      const mrMdf = 'MR MDF Architect Grade Board'
-                                      onUpdateVariant(ri, 'baseMaterial', mrMdf)
-                                      onUpdateVariant(ri, 'coreSubstrateType', mrMdf)
-                                      onChange(ri, 'materialName', rowHpl ? `${mrMdf} HPL Pasting` : mrMdf)
-                                    } else {
-                                      const baseMat = (attrs.baseMaterial || attrs.coreSubstrateType || item.materialName || 'Board').replace(/\s+HPL\s+Pasting$/i, '')
-                                      onChange(ri, 'materialName', rowHpl ? `${baseMat} HPL Pasting` : baseMat)
-                                    }
+                                    const baseMat = (attrs.baseMaterial || attrs.coreSubstrateType || item.materialName || 'Board').replace(/\s+HPL\s+Pasting$/i, '')
+                                    onChange(ri, 'materialName', rowHpl ? `${baseMat} HPL Pasting` : baseMat)
                                   }}
                                   placeholder="Select front finish..."
                                 />
@@ -1437,22 +1412,15 @@ export const MaterialRowsTable = memo(function MaterialRowsTable({
                           prelaminatedOptions={prelaminatedOptions}
                           hplBrands={hplBrands || DEFAULT_CABINET_CATALOG.hplBrands}
                           docuOptions={docuOptions}
+                          onAddNewFinish={onAddNewBoardFinish ? (name, fType) => onAddNewBoardFinish(name, fType === 'DUCO' ? 'DOCU' : fType) : undefined}
                           onChange={(val, fType) => {
                             onUpdateVariant(ri, 'backLaminateCode', val)
                             onUpdateVariant(ri, 'backLaminateType', fType)
                             const backHpl = fType === 'HPL' || DEFAULT_CABINET_CATALOG.hplBrands.includes(val)
                             const rowHpl = isFrontHpl || backHpl
                             onUpdateVariant(ri, 'isHplPasting', rowHpl ? 'true' : 'false')
-                            const isChampagne = (val || '').toLowerCase().includes('champaign') || (val || '').toLowerCase().includes('champagne')
-                            if (isChampagne) {
-                              const mrMdf = 'MR MDF Architect Grade Board'
-                              onUpdateVariant(ri, 'baseMaterial', mrMdf)
-                              onUpdateVariant(ri, 'coreSubstrateType', mrMdf)
-                              onChange(ri, 'materialName', rowHpl ? `${mrMdf} HPL Pasting` : mrMdf)
-                            } else {
-                              const baseMat = (attrs.baseMaterial || attrs.coreSubstrateType || item.materialName || 'Board').replace(/\s+HPL\s+Pasting$/i, '')
-                              onChange(ri, 'materialName', rowHpl ? `${baseMat} HPL Pasting` : baseMat)
-                            }
+                            const baseMat = (attrs.baseMaterial || attrs.coreSubstrateType || item.materialName || 'Board').replace(/\s+HPL\s+Pasting$/i, '')
+                            onChange(ri, 'materialName', rowHpl ? `${baseMat} HPL Pasting` : baseMat)
                           }}
                           isBack={true}
                           frontValue={attrs.frontLaminateCode || attrs.laminateFinishDetails || ''}

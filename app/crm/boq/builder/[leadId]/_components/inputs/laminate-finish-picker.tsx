@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, memo } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, ArrowRight } from 'lucide-react'
+import { Check, ChevronDown, ArrowRight, Plus, Loader2 } from 'lucide-react'
 import { GRID_CELL_INPUT } from '../constants/boq-grid-styles'
 import { DEFAULT_CABINET_CATALOG } from '@/lib/boq-cabinet-catalog'
 
@@ -21,6 +21,7 @@ export interface LaminateFinishPickerProps {
   frontValue?: string
   frontFinishType?: 'PRELAMINATED' | 'HPL' | 'DUCO' | 'SOLID' | string
   placeholder?: string
+  onAddNewFinish?: (name: string, finishType: 'PRELAMINATED' | 'HPL' | 'DUCO') => Promise<void> | void
 }
 
 export const LaminateFinishPicker = memo(function LaminateFinishPicker({
@@ -35,9 +36,12 @@ export const LaminateFinishPicker = memo(function LaminateFinishPicker({
   frontValue,
   frontFinishType,
   placeholder = 'Select finish...',
+  onAddNewFinish,
 }: LaminateFinishPickerProps) {
   const effectiveDucoOptions = ducoOptions || docuOptions || DUCO_PAINT_OPTIONS
   const [isOpen, setIsOpen] = useState(false)
+  const [newFinishName, setNewFinishName] = useState('')
+  const [isAddingFinish, setIsAddingFinish] = useState(false)
   const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({})
 
   const detectTab = (): 'PRELAMINATED' | 'HPL' | 'DUCO' => {
@@ -378,6 +382,43 @@ export const LaminateFinishPicker = memo(function LaminateFinishPicker({
                 </div>
               )}
             </div>
+
+            {/* Inline Add New Finish to Shared Catalog */}
+            {onAddNewFinish && (
+              <div
+                className="pt-1.5 mt-1.5 border-t border-border/40 flex items-center gap-1"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <input
+                  type="text"
+                  value={newFinishName}
+                  onChange={(e) => setNewFinishName(e.target.value)}
+                  placeholder={`Add new ${activeTab === 'PRELAMINATED' ? 'Pre-lam' : activeTab === 'HPL' ? 'HPL' : 'Duco'}...`}
+                  className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-border/60 bg-background focus:outline-none focus:ring-1 focus:ring-primary/40"
+                />
+                <button
+                  type="button"
+                  disabled={isAddingFinish || !newFinishName.trim()}
+                  onClick={async () => {
+                    const candidate = newFinishName.trim()
+                    if (!candidate) return
+                    setIsAddingFinish(true)
+                    try {
+                      await onAddNewFinish(candidate, activeTab)
+                      onChange(candidate, activeTab)
+                      setNewFinishName('')
+                      setIsOpen(false)
+                    } finally {
+                      setIsAddingFinish(false)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-primary text-primary-foreground text-[11px] font-bold hover:bg-primary/90 disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  {isAddingFinish ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+                  Add
+                </button>
+              </div>
+            )}
 
             {/* Footer: Clear button */}
             {value && (

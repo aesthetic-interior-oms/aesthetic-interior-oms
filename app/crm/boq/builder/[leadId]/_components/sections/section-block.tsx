@@ -57,6 +57,7 @@ export const SectionBlock = memo(function SectionBlock({
   prelaminatedOptions,
   hplBrands,
   docuOptions,
+  onAddNewBoardFinish,
   readOnly = false,
 }: {
   section: CardSection
@@ -85,6 +86,7 @@ export const SectionBlock = memo(function SectionBlock({
   prelaminatedOptions?: string[]
   hplBrands?: string[]
   docuOptions?: string[]
+  onAddNewBoardFinish?: (name: string, type: 'BOARD' | 'PRELAMINATED' | 'HPL' | 'DOCU') => Promise<void> | void
   readOnly?: boolean
 }) {
   const viewMode = getViewModeForSection(section)
@@ -281,6 +283,7 @@ export const SectionBlock = memo(function SectionBlock({
               prelaminatedOptions={prelaminatedOptions}
               hplBrands={hplBrands}
               docuOptions={docuOptions}
+              onAddNewBoardFinish={onAddNewBoardFinish}
             />
           </fieldset>
         </div>

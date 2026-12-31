@@ -38,6 +38,7 @@ import {
   Lock,
   Upload,
   FileSpreadsheet,
+  ClipboardCheck,
 } from 'lucide-react'
 import { saveMaterialRequisition, createBoqAmendment, pushPartialRequisition, RequisitionItemInput } from '@/lib/boq-service'
 import { DEFAULT_CABINET_CATALOG, getCabinetThicknessOptions } from '@/lib/boq-cabinet-catalog'
@@ -196,6 +197,7 @@ import {
   GRID_TD,
 } from './constants/boq-grid-styles'
 import { QuotationProductsDrawer } from './drawer/quotation-products-drawer'
+import { ProductReviewModal } from './drawer/product-review-modal'
 import { UsedMaterialsPalette } from './palette/used-materials-palette'
 import { EdgingTapeInput } from './inputs/edging-tape-input'
 import { BoardDatalists } from './inputs/board-datalists'
@@ -271,6 +273,7 @@ interface SlideSectionItemProps {
   prelaminatedOptions?: string[]
   hplBrands?: string[]
   docuOptions?: string[]
+  onAddNewBoardFinish?: (name: string, type: 'BOARD' | 'PRELAMINATED' | 'HPL' | 'DOCU') => Promise<void> | void
   readOnly?: boolean
 }
 
@@ -303,6 +306,7 @@ const SlideSectionItem = memo(function SlideSectionItem({
   prelaminatedOptions,
   hplBrands,
   docuOptions,
+  onAddNewBoardFinish,
   readOnly = false,
 }: SlideSectionItemProps) {
   const onChange = useCallback(
@@ -429,6 +433,7 @@ const SlideSectionItem = memo(function SlideSectionItem({
       prelaminatedOptions={prelaminatedOptions}
       hplBrands={hplBrands}
       docuOptions={docuOptions}
+      onAddNewBoardFinish={onAddNewBoardFinish}
       readOnly={readOnly}
     />
   )
@@ -772,6 +777,7 @@ export function RequisitionBuilderClient({
   const [isAddSectionModalOpen, setIsAddSectionModalOpen] = useState(false)
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false)
   const [isImportModalOpen, setIsImportModalOpen] = useState(false)
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false)
   const [isUsedPaletteOpen, setIsUsedPaletteOpen] = useState(false)
 
   // Helper: navigate slides with direction tracking
@@ -1109,28 +1115,6 @@ export function RequisitionBuilderClient({
         const lower = (value || '').toLowerCase()
         if (lower.includes('waterproof')) {
           nextAttrs.coreThickness = '3mm'
-        }
-      }
-      // Auto-select MR MDF for Champagne Gold prelaminated finish in Wall Paneling & Cabinets
-      if (
-        field === 'laminateTopSurface' ||
-        field === 'frontLaminateCode' ||
-        field === 'laminateFinishDetails' ||
-        field === 'surfaceCodeFinish' ||
-        field === 'backLaminateCode'
-      ) {
-        const lower = (value || '').toLowerCase()
-        if (lower.includes('champaign') || lower.includes('champagne')) {
-          const mrMdfFull = 'MR MDF Architect Grade Board'
-          nextAttrs.baseMaterial = mrMdfFull
-          const cardSecs = sectionsMap[cardKey] ?? []
-          const sec = cardSecs.find((s) => s.id === sectionId)
-          if (sec?.category === 'CABINETS_CLOSETS' || nextAttrs.coreSubstrateType !== undefined) {
-            nextAttrs.coreSubstrateType = mrMdfFull
-          }
-          if (!current.materialName || current.materialName === 'Board' || current.materialName === 'MR Board') {
-            current.materialName = mrMdfFull
-          }
         }
       }
       current.variantAttributes = nextAttrs
@@ -1521,6 +1505,41 @@ export function RequisitionBuilderClient({
     const key = sectionItemKey(cardKey, sectionId)
     setItemsMap((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), ...presetItems] }))
   }, [])
+
+  const handleAddNewBoardFinish = useCallback(
+    async (name: string, type: 'BOARD' | 'PRELAMINATED' | 'HPL' | 'DOCU') => {
+      const cleanName = name.trim()
+      if (!cleanName) return
+      try {
+        const res = await fetch('/api/boq/board-finishes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type, name: cleanName }),
+        })
+        const data = await res.json()
+        if (data.success) {
+          setBoardFinishCatalog((prev) => {
+            const key =
+              type === 'BOARD'
+                ? 'boards'
+                : type === 'PRELAMINATED'
+                  ? 'prelaminated'
+                  : type === 'HPL'
+                    ? 'hpl'
+                    : 'docu'
+            if (prev[key].some((x) => x.toLowerCase() === cleanName.toLowerCase())) return prev
+            return { ...prev, [key]: [...prev[key], cleanName] }
+          })
+          toast.success(`Added "${cleanName}" to Shared Settings catalog`)
+        } else {
+          toast.error(data.error || 'Failed to save material')
+        }
+      } catch {
+        toast.error('Failed to save material to Settings')
+      }
+    },
+    [],
+  )
 
   const loadCeilingPresetForSection = useCallback((cardKey: string, sectionId: string, subType: CeilingSubType, quotationLineItemId?: string) => {
     const presetItems = (subType === 'ELECTRICAL_DEVICES' ? CEILING_ELECTRICAL_SCHEDULE : CEILING_LIGHTING_SCHEDULE)
@@ -2485,6 +2504,22 @@ export function RequisitionBuilderClient({
         />
       )}
 
+      {/* ── Quick Product Entry Review Modal ── */}
+      {isReviewModalOpen && (
+        <ProductReviewModal
+          isOpen={isReviewModalOpen}
+          onClose={() => setIsReviewModalOpen(false)}
+          productSlides={productSlides}
+          sections={sections}
+          getSectionsForCard={getSectionsForCard}
+          getRowsForSection={getRowsForSection}
+          onJumpToSlide={(slideIdx) => {
+            goToSlide(slideIdx)
+            setViewModePreference('SLIDE')
+          }}
+        />
+      )}
+
       {/* ── BOQ Requisition Amendment Modal (Portaled to document.body for full-screen coverage) ── */}
       {isAmendmentModalOpen && typeof document !== 'undefined' && createPortal(
         <div
@@ -2655,6 +2690,16 @@ export function RequisitionBuilderClient({
           >
             <Upload className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>Import File</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsReviewModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-bold text-blue-800 dark:text-blue-300 shadow-2xs hover:bg-blue-500/20 transition-colors cursor-pointer"
+            title="Review which quotation products have materials entered or are missing"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <span>Review ({coveredLineItems}/{lineItems.length})</span>
           </button>
         </div>
 
@@ -2923,6 +2968,7 @@ export function RequisitionBuilderClient({
                       prelaminatedOptions={boardFinishCatalog.prelaminated}
                       hplBrands={boardFinishCatalog.hpl}
                       docuOptions={boardFinishCatalog.docu}
+                      onAddNewBoardFinish={handleAddNewBoardFinish}
                       readOnly={isCurrentDisabled}
                     />
                   ))
@@ -3055,6 +3101,7 @@ export function RequisitionBuilderClient({
                       prelaminatedOptions={boardFinishCatalog.prelaminated}
                       hplBrands={boardFinishCatalog.hpl}
                       docuOptions={boardFinishCatalog.docu}
+                      onAddNewBoardFinish={handleAddNewBoardFinish}
                     />
                   ))
                 )}

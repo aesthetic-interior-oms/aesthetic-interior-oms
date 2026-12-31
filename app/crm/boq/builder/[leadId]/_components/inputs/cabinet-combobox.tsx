@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, memo } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, Plus, Loader2 } from 'lucide-react'
 import { GRID_CELL_INPUT } from '../constants/boq-grid-styles'
 
 export interface CabinetComboboxProps {
@@ -13,6 +13,8 @@ export interface CabinetComboboxProps {
   groups?: { group: string; items: string[] }[]
   placeholder?: string
   className?: string
+  onAddNew?: (name: string) => Promise<void> | void
+  addNewLabel?: string
 }
 
 export const CabinetCombobox = memo(function CabinetCombobox({
@@ -23,9 +25,13 @@ export const CabinetCombobox = memo(function CabinetCombobox({
   groups,
   placeholder,
   className,
+  onAddNew,
+  addNewLabel = 'Add New Material',
 }: CabinetComboboxProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [newName, setNewName] = useState('')
+  const [isAdding, setIsAdding] = useState(false)
   const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({})
   const triggerRef = useRef<HTMLDivElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -199,6 +205,41 @@ export const CabinetCombobox = memo(function CabinetCombobox({
                 ))
               )}
             </div>
+            {onAddNew && (
+              <div
+                className="border-t border-border/60 bg-muted/30 p-2 flex items-center gap-1.5"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <input
+                  type="text"
+                  value={newName || query}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder={`New ${addNewLabel.replace(/^Add\s+/i, '')}...`}
+                  className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-border/60 bg-background focus:outline-none focus:ring-1 focus:ring-primary/40"
+                />
+                <button
+                  type="button"
+                  disabled={isAdding || !(newName || query).trim()}
+                  onClick={async () => {
+                    const candidate = (newName || query).trim()
+                    if (!candidate) return
+                    setIsAdding(true)
+                    try {
+                      await onAddNew(candidate)
+                      onChange(candidate)
+                      setNewName('')
+                      closeDropdown()
+                    } finally {
+                      setIsAdding(false)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-primary-foreground text-[11px] font-bold hover:bg-primary/90 disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  {isAdding ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+                  Add
+                </button>
+              </div>
+            )}
           </div>,
           document.body
         )}

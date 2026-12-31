@@ -2043,6 +2043,23 @@ model BoqBoardFinishItem {
   @@index([type, isActive, serialNo])
 }
 
+model BoqDefaultMaterialItem {
+  id          String   @id @default(cuid())
+  scope       String   // 'WALL_PANELING' | 'CABINETS' | 'HARDWARE'
+  subType     String   // 'DECORATIVE_PANEL' | 'SCREW_FASTENER' | 'NAIL_PIN' | 'ADHESIVE' | 'CABINET_HARDWARE' | 'CABINET_DELIVERABLE'
+  name        String
+  category    String   @default("")
+  spec        String   @default("")
+  defaultUnit String   @default("Pcs")
+  description String   @default("")
+  isActive    Boolean  @default(true)
+  serialNo    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([scope, subType, isActive, serialNo])
+}
+
 model RequisitionAmendment {
   id                String              @id @default(cuid())
   requisitionId     String
