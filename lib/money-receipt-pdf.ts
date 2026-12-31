@@ -141,7 +141,7 @@ export async function downloadMoneyReceiptPDF(data: MoneyReceiptData) {
 
   // 1. Phone numbers — 3 separate lines, badge centered across all 3
   const phoneLines = ["01329694660", "01329694661", "01329694662"]
-  const phoneLineH = 0.05
+  const phoneLineH = 0.075
   const phoneTotalH = (phoneLines.length - 1) * phoneLineH
   const phoneBadgeCenterY = curY - 0.015 + phoneTotalH / 2
   drawBadgeIcon(icons.whitePhone, phoneBadgeCenterY)
@@ -150,20 +150,22 @@ export async function downloadMoneyReceiptPDF(data: MoneyReceiptData) {
   })
 
   // 2. Email row (advance past all 3 phone lines + gap)
-  curY += phoneTotalH + 0.07
+  curY += phoneTotalH + 0.1
   drawBadgeIcon(icons.whiteEmail, curY - 0.015)
   doc.text(emailStr, textX, curY)
 
-  // 3. Address row (Wrapped into 2 lines, icon badge centered vertically across lines)
-  curY += 0.07
+  // 3. Address row (Wrapped into lines, icon badge centered vertically across lines)
+  curY += 0.1
   const addressStr = "3rd floor, 183 East Senpara Parbata, Begum Rokeya Sarani, Mirpur 10, Dhaka"
-  const splitAddress = doc.splitTextToSize(addressStr, emailTextW)
-  const lineHeight = 0.05
+  const splitAddress: string[] = doc.splitTextToSize(addressStr, emailTextW)
+  const lineHeight = 0.065
   const totalTextH = (splitAddress.length - 1) * lineHeight
   const addrBadgeCenterY = curY - 0.015 + totalTextH / 2
 
   drawBadgeIcon(icons.whiteLocation, addrBadgeCenterY)
-  doc.text(splitAddress, textX, curY)
+  splitAddress.forEach((line, i) => {
+    doc.text(line, textX, curY + i * lineHeight)
+  })
 
   // Divider Line below Header removed
   y = Math.max(margin + 0.46, curY + totalTextH + 0.04)
