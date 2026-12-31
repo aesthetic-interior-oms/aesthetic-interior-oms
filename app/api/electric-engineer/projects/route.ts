@@ -114,6 +114,11 @@ export async function GET() {
             select: {
               id: true,
               department: true,
+              electricianRole: true,
+              assignmentStatus: true,
+              createdAt: true,
+              acceptedAt: true,
+              notificationReceivedAt: true,
               user: {
                 select: {
                   id: true,
@@ -123,6 +128,32 @@ export async function GET() {
                 },
               },
             },
+          },
+          electricianSupportLogs: {
+            select: {
+              id: true,
+              assignedAt: true,
+              presentAt: true,
+              status: true,
+              acceptedAt: true,
+              notificationReceivedAt: true,
+              notes: true,
+              electrician: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  email: true,
+                  phone: true,
+                },
+              },
+              assignedBy: {
+                select: {
+                  id: true,
+                  fullName: true,
+                },
+              },
+            },
+            orderBy: { presentAt: 'desc' },
           },
           siteDeliveryLogs: {
             select: {
@@ -224,7 +255,19 @@ export async function GET() {
         .map((a) => a.user)
       const assignedElectricians = lead.assignments
         .filter((a) => a.department === LeadAssignmentDepartment.ELECTRICIAN)
-        .map((a) => a.user)
+        .map((a) => ({
+          ...a.user,
+          assignmentId: a.id,
+          electricianRole: a.electricianRole ?? 'LEAD',
+          assignmentStatus: a.assignmentStatus,
+          assignedAt: a.createdAt,
+          acceptedAt: a.acceptedAt,
+          notificationReceivedAt: a.notificationReceivedAt,
+        }))
+      const leadElectrician =
+        assignedElectricians.find((e) => e.electricianRole === 'LEAD') ??
+        assignedElectricians[0] ??
+        null
       const assignedSiteEngineers = lead.assignments
         .filter((a) => a.department === LeadAssignmentDepartment.SITE_ENGINEER)
         .map((a) => a.user)
@@ -273,6 +316,8 @@ export async function GET() {
         latestSiteWorkRequest: lead.siteWorkRequests?.[0] ?? null,
         assignedElectricEngineers,
         assignedElectricians,
+        leadElectrician,
+        supportLogs: lead.electricianSupportLogs || [],
         assignedSiteEngineers,
         assignedProjectCoordinator: pcAssignment?.user ?? null,
         assignedSrCrm: srCrmAssignment?.user ?? null,

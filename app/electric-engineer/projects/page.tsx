@@ -20,6 +20,10 @@ import {
   HardHat,
   Truck,
   ShoppingCart,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  Plus,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -41,6 +45,32 @@ type ElectricianUser = {
   email: string
   phone: string | null
   activeProjectsCount?: number
+  assignmentId?: string
+  electricianRole?: 'LEAD' | 'SUPPORT'
+  assignmentStatus?: 'PENDING' | 'ACCEPTED'
+  assignedAt?: string
+  acceptedAt?: string | null
+  notificationReceivedAt?: string | null
+}
+
+type SupportLog = {
+  id: string
+  assignedAt: string
+  presentAt: string
+  status: 'PENDING' | 'ACCEPTED'
+  acceptedAt: string | null
+  notificationReceivedAt: string | null
+  notes: string | null
+  electrician: {
+    id: string
+    fullName: string
+    email: string
+    phone: string | null
+  }
+  assignedBy: {
+    id: string
+    fullName: string
+  } | null
 }
 
 type ProjectSite = {
@@ -59,6 +89,8 @@ type ProjectSite = {
   siteWorkStartedAt: string | null
   assignedElectricEngineers: ElectricianUser[]
   assignedElectricians: ElectricianUser[]
+  leadElectrician?: ElectricianUser | null
+  supportLogs?: SupportLog[]
   assignedSiteEngineers: ElectricianUser[]
   assignedProjectCoordinator: { id: string; fullName: string } | null
   assignedSrCrm: { id: string; fullName: string } | null
@@ -87,6 +119,24 @@ function formatCurrency(val: number | null | undefined) {
   return `৳ ${Number(val).toLocaleString('en-BD')}`
 }
 
+function formatDateTimeShort(val: string | null | undefined) {
+  if (!val) return '—'
+  const d = new Date(val)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleString('en-BD', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function toLocalDateTimeInputValue(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 export default function ElectricEngineerProjectsPage() {
   const [projects, setProjects] = useState<ProjectSite[]>([])
   const [electricians, setElectricians] = useState<ElectricianUser[]>([])
@@ -107,8 +157,13 @@ export default function ElectricEngineerProjectsPage() {
   // Assignment modal state
   const [assignmentModalOpen, setAssignmentModalOpen] = useState(false)
   const [selectedProject, setSelectedProject] = useState<ProjectSite | null>(null)
-  const [selectedElectricianIds, setSelectedElectricianIds] = useState<string[]>([])
+  const [selectedLeadElectricianId, setSelectedLeadElectricianId] = useState<string | null>(null)
   const [selectedElectricEngineerIds, setSelectedElectricEngineerIds] = useState<string[]>([])
+  const [supportElectricianId, setSupportElectricianId] = useState<string>('')
+  const [supportPresentAt, setSupportPresentAt] = useState<string>('')
+  const [supportNotes, setSupportNotes] = useState<string>('')
+  const [addingSupport, setAddingSupport] = useState(false)
+  const [removingSupportLogId, setRemovingSupportLogId] = useState<string | null>(null)
   const [assigning, setAssigning] = useState(false)
   const [removingKey, setRemovingKey] = useState<string | null>(null)
 
@@ -160,15 +215,17 @@ export default function ElectricEngineerProjectsPage() {
 
   const handleOpenAssignModal = (project: ProjectSite) => {
     setSelectedProject(project)
-    setSelectedElectricianIds(project.assignedElectricians.map((e) => e.id))
+    const leadEl =
+      project.leadElectrician ||
+      project.assignedElectricians.find((e) => e.electricianRole === 'LEAD') ||
+      project.assignedElectricians[0] ||
+      null
+    setSelectedLeadElectricianId(leadEl?.id ?? null)
     setSelectedElectricEngineerIds((project.assignedElectricEngineers || []).map((e) => e.id))
+    setSupportElectricianId('')
+    setSupportPresentAt(toLocalDateTimeInputValue(new Date()))
+    setSupportNotes('')
     setAssignmentModalOpen(true)
-  }
-
-  const toggleElectricianSelection = (userId: string) => {
-    setSelectedElectricianIds((prev) =>
-      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
-    )
   }
 
   const toggleElectricEngineerSelection = (userId: string) => {
@@ -185,7 +242,7 @@ export default function ElectricEngineerProjectsPage() {
         fetch(`/api/lead/${selectedProject.id}/electricians`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userIds: selectedElectricianIds }),
+          body: JSON.stringify({ leadElectricianId: selectedLeadElectricianId }),
         }),
         fetch(`/api/lead/${selectedProject.id}/electric-engineers`, {
           method: 'PUT',
@@ -194,16 +251,87 @@ export default function ElectricEngineerProjectsPage() {
         }),
       ])
       const [elJson, eeJson] = await Promise.all([elRes.json(), eeRes.json()])
-      if (!elJson.success) throw new Error(elJson.error || 'Failed to update Electricians')
+      if (!elJson.success) throw new Error(elJson.error || 'Failed to update Lead Electrician')
       if (!eeJson.success) throw new Error(eeJson.error || 'Failed to update Electric Engineers')
 
-      toast.success('Electrical team assignments updated successfully')
+      toast.success('Lead Electrician & team assignments updated')
       setAssignmentModalOpen(false)
       await fetchProjects()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to update assignments')
     } finally {
       setAssigning(false)
+    }
+  }
+
+  const handleAddSupportLog = async () => {
+    if (!selectedProject) return
+    if (!supportElectricianId) {
+      toast.error('Please select a support electrician')
+      return
+    }
+    if (!supportPresentAt) {
+      toast.error('Please select the date and time present')
+      return
+    }
+    setAddingSupport(true)
+    try {
+      const res = await fetch(`/api/lead/${selectedProject.id}/electricians/support`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          electricianId: supportElectricianId,
+          presentAt: new Date(supportPresentAt).toISOString(),
+          notes: supportNotes.trim() || undefined,
+        }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error || 'Failed to log support electrician')
+
+      toast.success('Support electrician assigned and notification sent')
+      const newLog = json.data as SupportLog
+      setSelectedProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              supportLogs: [newLog, ...(prev.supportLogs || [])],
+            }
+          : prev,
+      )
+      setSupportElectricianId('')
+      setSupportNotes('')
+      await fetchProjects()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to add support electrician')
+    } finally {
+      setAddingSupport(false)
+    }
+  }
+
+  const handleDeleteSupportLog = async (projectId: string, logId: string) => {
+    setRemovingSupportLogId(logId)
+    try {
+      const res = await fetch(
+        `/api/lead/${projectId}/electricians/support?logId=${encodeURIComponent(logId)}`,
+        { method: 'DELETE' },
+      )
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error || 'Failed to remove support log')
+
+      toast.success('Support log removed')
+      setSelectedProject((prev) =>
+        prev && prev.id === projectId
+          ? {
+              ...prev,
+              supportLogs: (prev.supportLogs || []).filter((l) => l.id !== logId),
+            }
+          : prev,
+      )
+      await fetchProjects()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to remove support log')
+    } finally {
+      setRemovingSupportLogId(null)
     }
   }
 
@@ -503,33 +631,88 @@ export default function ElectricEngineerProjectsPage() {
                       </div>
 
                       {hasElectrician ? (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {p.assignedElectricians.map((el) => {
-                            const isRemoving = removingKey === `${p.id}:${el.id}`
-                            return (
-                              <Badge
-                                key={el.id}
-                                variant="secondary"
-                                className="text-[11px] py-0.5 pl-2 pr-1 bg-yellow-50 text-yellow-900 dark:bg-yellow-950/60 dark:text-yellow-200 font-medium border border-yellow-300/70 dark:border-yellow-800 flex items-center gap-1"
-                              >
-                                <UserCheck className="w-3 h-3 text-yellow-600 dark:text-yellow-400 shrink-0" />
-                                <span>{el.fullName}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveElectrician(p.id, el)}
-                                  disabled={isRemoving}
-                                  title={`Remove ${el.fullName}`}
-                                  className="ml-0.5 rounded-full p-0.5 hover:bg-yellow-200/80 dark:hover:bg-yellow-800/80 text-yellow-800 dark:text-yellow-300 transition"
+                        <div className="space-y-2 pt-0.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {p.assignedElectricians.map((el) => {
+                              const isRemoving = removingKey === `${p.id}:${el.id}`
+                              const isLead = el.electricianRole !== 'SUPPORT'
+                              const isAccepted = el.assignmentStatus === 'ACCEPTED'
+                              return (
+                                <Badge
+                                  key={el.id}
+                                  variant="secondary"
+                                  className={`text-[11px] py-0.5 pl-2 pr-1 font-medium border flex items-center gap-1 ${
+                                    isLead
+                                      ? 'bg-yellow-50 text-yellow-900 dark:bg-yellow-950/60 dark:text-yellow-200 border-yellow-300/70 dark:border-yellow-800'
+                                      : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200 border-slate-300/70 dark:border-slate-700'
+                                  }`}
                                 >
-                                  {isRemoving ? (
-                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  <UserCheck className="w-3 h-3 text-yellow-600 dark:text-yellow-400 shrink-0" />
+                                  <span>
+                                    {isLead ? 'Lead: ' : 'Support: '}
+                                    {el.fullName}
+                                  </span>
+                                  {isAccepted ? (
+                                    <span
+                                      title={el.acceptedAt ? `Accepted ${formatDateTimeShort(el.acceptedAt)}` : 'Accepted'}
+                                      className="inline-flex items-center gap-0.5 text-[9.5px] px-1 py-0.2 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-semibold"
+                                    >
+                                      <CheckCircle2 className="w-2.5 h-2.5" />
+                                      Accepted
+                                    </span>
                                   ) : (
-                                    <X className="w-2.5 h-2.5" />
+                                    <span className="inline-flex items-center gap-0.5 text-[9.5px] px-1 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 font-semibold">
+                                      <Clock className="w-2.5 h-2.5" />
+                                      Pending
+                                    </span>
                                   )}
-                                </button>
-                              </Badge>
-                            )
-                          })}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveElectrician(p.id, el)}
+                                    disabled={isRemoving}
+                                    title={`Remove ${el.fullName}`}
+                                    className="ml-0.5 rounded-full p-0.5 hover:bg-yellow-200/80 dark:hover:bg-yellow-800/80 text-yellow-800 dark:text-yellow-300 transition"
+                                  >
+                                    {isRemoving ? (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    ) : (
+                                      <X className="w-2.5 h-2.5" />
+                                    )}
+                                  </button>
+                                </Badge>
+                              )
+                            })}
+                          </div>
+                          {(p.supportLogs || []).length > 0 && (
+                            <div className="rounded-md bg-background/80 border border-border/60 p-2 space-y-1">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                                <CalendarClock className="w-3 h-3 text-blue-500" />
+                                Support Visit Log ({p.supportLogs!.length})
+                              </div>
+                              {p.supportLogs!.slice(0, 2).map((log) => (
+                                <div
+                                  key={log.id}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <span className="font-medium text-foreground truncate">
+                                    {log.electrician.fullName}
+                                  </span>
+                                  <span className="text-muted-foreground text-[10px] shrink-0">
+                                    {formatDateTimeShort(log.presentAt)} •{' '}
+                                    <span
+                                      className={
+                                        log.status === 'ACCEPTED'
+                                          ? 'text-emerald-600 font-semibold'
+                                          : 'text-amber-600 font-semibold'
+                                      }
+                                    >
+                                      {log.status === 'ACCEPTED' ? 'Accepted' : 'Pending'}
+                                    </span>
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="flex items-center justify-between p-1.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs">
@@ -710,60 +893,174 @@ export default function ElectricEngineerProjectsPage() {
               )}
             </div>
 
-            {/* Electricians section */}
+            {/* Lead Electrician section (Single Responsible Electrician) */}
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-yellow-500" />
-                Electricians
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-yellow-500" />
+                  Lead Electrician (1 Responsible)
+                </div>
+                {selectedLeadElectricianId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLeadElectricianId(null)}
+                    className="text-[11px] text-muted-foreground hover:text-destructive transition"
+                  >
+                    Clear Lead
+                  </button>
+                )}
               </div>
 
-            {electricians.length === 0 ? (
-              <div className="p-4 text-center text-xs text-muted-foreground border rounded-lg">
-                No active users found in the ELECTRICIAN department.
-              </div>
-            ) : (
-              <div className="space-y-2 max-h-60 overflow-y-auto border rounded-lg p-2 divide-y">
-                {electricians.map((el) => {
-                  const isSelected = selectedElectricianIds.includes(el.id)
-                  return (
-                    <div
-                      key={el.id}
-                      onClick={() => toggleElectricianSelection(el.id)}
-                      className={`flex items-center justify-between p-2 rounded cursor-pointer transition text-xs ${
-                        isSelected
-                          ? 'bg-yellow-50/90 dark:bg-yellow-950/40'
-                          : 'hover:bg-muted/40'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <div
-                          className={`w-4 h-4 rounded border flex items-center justify-center transition ${
-                            isSelected
-                              ? 'bg-yellow-500 border-yellow-500 text-black'
-                              : 'border-input'
-                          }`}
-                        >
-                          {isSelected && <Check className="w-3 h-3" />}
+              {electricians.length === 0 ? (
+                <div className="p-4 text-center text-xs text-muted-foreground border rounded-lg">
+                  No active users found in the ELECTRICIAN department.
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-48 overflow-y-auto border rounded-lg p-2 divide-y">
+                  {electricians.map((el) => {
+                    const isSelected = selectedLeadElectricianId === el.id
+                    return (
+                      <div
+                        key={el.id}
+                        onClick={() =>
+                          setSelectedLeadElectricianId(isSelected ? null : el.id)
+                        }
+                        className={`flex items-center justify-between p-2 rounded cursor-pointer transition text-xs ${
+                          isSelected
+                            ? 'bg-yellow-50/90 dark:bg-yellow-950/40'
+                            : 'hover:bg-muted/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <div
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center transition ${
+                              isSelected
+                                ? 'bg-yellow-500 border-yellow-500 text-black'
+                                : 'border-input'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3" />}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-foreground">{el.fullName}</div>
+                            <div className="text-[11px] text-muted-foreground">{el.email}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="font-semibold text-foreground">{el.fullName}</div>
-                          <div className="text-[11px] text-muted-foreground">{el.email}</div>
-                        </div>
+                        <Badge variant="outline" className="text-[10px]">
+                          {el.activeProjectsCount ? `${el.activeProjectsCount} sites` : 'Available'}
+                        </Badge>
                       </div>
-                      <Badge variant="outline" className="text-[10px]">
-                        {el.activeProjectsCount ? `${el.activeProjectsCount} sites` : 'Available'}
-                      </Badge>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+                    )
+                  })}
+                </div>
+              )}
+            </div>
 
-            {selectedElectricianIds.length === 0 && electricians.length > 0 && (
-              <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                Notice: Saving with 0 electricians will unassign all electricians from this project.
-              </p>
-            )}
+            {/* Support Electricians Log section */}
+            <div className="space-y-2.5 pt-2 border-t">
+              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <CalendarClock className="w-3.5 h-3.5 text-blue-500" />
+                Support Electricians & Visit Log
+              </div>
+
+              <div className="rounded-lg border bg-muted/30 p-2.5 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={supportElectricianId}
+                    onChange={(e) => setSupportElectricianId(e.target.value)}
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="">Select support electrician...</option>
+                    {electricians
+                      .filter((el) => el.id !== selectedLeadElectricianId)
+                      .map((el) => (
+                        <option key={el.id} value={el.id}>
+                          {el.fullName}
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    type="datetime-local"
+                    value={supportPresentAt}
+                    onChange={(e) => setSupportPresentAt(e.target.value)}
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={supportNotes}
+                    onChange={(e) => setSupportNotes(e.target.value)}
+                    placeholder="Optional support task note..."
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleAddSupportLog}
+                    disabled={addingSupport}
+                    className="h-8 text-xs shrink-0 gap-1"
+                  >
+                    {addingSupport ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    Log Support
+                  </Button>
+                </div>
+              </div>
+
+              {(selectedProject?.supportLogs || []).length > 0 && (
+                <div className="space-y-1.5 max-h-44 overflow-y-auto border rounded-lg p-2">
+                  {selectedProject!.supportLogs!.map((log) => (
+                    <div
+                      key={log.id}
+                      className="flex items-start justify-between gap-2 p-2 rounded-md bg-muted/30 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-semibold text-foreground flex items-center gap-1.5">
+                          <span>{log.electrician.fullName}</span>
+                          <Badge
+                            variant="outline"
+                            className={`text-[9.5px] px-1.5 py-0 ${
+                              log.status === 'ACCEPTED'
+                                ? 'border-emerald-500/40 text-emerald-700 bg-emerald-50'
+                                : 'border-amber-500/40 text-amber-700 bg-amber-50'
+                            }`}
+                          >
+                            {log.status === 'ACCEPTED' ? 'Accepted' : 'Pending'}
+                          </Badge>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Present: {formatDateTimeShort(log.presentAt)}
+                        </div>
+                        <div className="text-[10.5px] text-muted-foreground">
+                          Assigned: {formatDateTimeShort(log.assignedAt)}
+                          {log.acceptedAt ? ` • Accepted: ${formatDateTimeShort(log.acceptedAt)}` : ''}
+                        </div>
+                        {log.notes && (
+                          <div className="text-[11px] text-foreground/80 italic">
+                            {log.notes}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSupportLog(selectedProject!.id, log.id)}
+                        disabled={removingSupportLogId === log.id}
+                        className="p-1 text-muted-foreground hover:text-destructive transition shrink-0"
+                        title="Remove support log"
+                      >
+                        {removingSupportLogId === log.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <X className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

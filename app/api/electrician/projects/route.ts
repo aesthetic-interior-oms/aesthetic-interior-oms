@@ -98,6 +98,13 @@ export async function GET() {
                       },
                     },
                     {
+                      electricianSupportLogs: {
+                        some: {
+                          electricianId: authResult.actorUserId,
+                        },
+                      },
+                    },
+                    {
                       AND: [
                         agreementFilter,
                         ongoingCondition,
