@@ -456,7 +456,12 @@ export async function downloadMoneyReceiptPDF(data: MoneyReceiptData) {
 
 
 
-  // Save File
-  const filename = `money-receipt-${receiptNum.replace(/[^A-Za-z0-9_-]/g, "")}.pdf`
+  // Save File (named after client)
+  const safeClientName = (data.payerName || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '')
+    .replace(/\s+/g, ' ')
+  const fallbackName = `money-receipt-${receiptNum.replace(/[^A-Za-z0-9_-]/g, "")}`
+  const filename = `${safeClientName || fallbackName}.pdf`
   doc.save(filename)
 }
