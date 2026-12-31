@@ -267,92 +267,101 @@ export async function GET(request: NextRequest) {
     )
 
     const fontFamily = await ensurePdfFont(request.nextUrl.origin)
-    const styles = createStyles(fontFamily)
 
     const total = bills.reduce((acc, row) => acc + row.amount, 0)
     const rangeText = `${params.get('startDate')} to ${params.get('endDate')}`
 
-    const reportDoc = h(
-      Document,
-      null,
-      h(
-        Page,
-        { size: 'A4', orientation: 'landscape', style: styles.page },
+    const buildReportDoc = (activeFontFamily: string) => {
+      const styles = createStyles(activeFontFamily)
+      return h(
+        Document,
+        null,
         h(
-          View,
-          { style: styles.headerBlock },
-          h(Text, { style: styles.title }, 'Conveyance Bill Report'),
-          h(
-            Text,
-            { style: styles.sub },
-            `Generated on ${new Date().toISOString().slice(0, 10)} · Range: ${rangeText} (${dateBy}) · Total ${bills.length} bills · ${money(total)} (${takaAmountInWords(total)})`,
-          ),
-        ),
-        h(
-          View,
-          { style: styles.headerRow, fixed: true },
-          h(Text, { style: [styles.cell, styles.date] }, 'Trip Date'),
-          h(Text, { style: [styles.cell, styles.submitted] }, 'Submitted'),
-          h(Text, { style: [styles.cell, styles.user] }, 'Employee'),
-          h(Text, { style: [styles.cell, styles.client] }, 'Project Name'),
-          h(Text, { style: [styles.cell, styles.location] }, 'Client / Location'),
-          h(Text, { style: [styles.cell, styles.route] }, 'Route'),
-          h(Text, { style: [styles.cell, styles.mode] }, 'Mode'),
-          h(Text, { style: [styles.cell, styles.purpose] }, 'Purpose / Notes'),
-          h(Text, { style: [styles.cell, styles.status] }, 'Status'),
-          h(Text, { style: [styles.cell, styles.voucher] }, 'Voucher'),
-          h(Text, { style: [styles.cell, styles.amount] }, 'Amount'),
-        ),
-        bills.map((row, idx) =>
+          Page,
+          { size: 'A4', orientation: 'landscape', style: styles.page },
           h(
             View,
-            {
-              key: row.id,
-              style: idx % 2 === 1 ? [styles.row, styles.rowAlt] : styles.row,
-              wrap: false,
-            },
-            h(Text, { style: [styles.cell, styles.date, styles.cellText] }, row.date.toISOString().slice(0, 10)),
-            h(Text, { style: [styles.cell, styles.submitted, styles.cellText] }, row.submittedAt),
-            h(Text, { style: [styles.cell, styles.user, styles.cellText] }, row.requester),
-            h(Text, { style: [styles.cell, styles.client, styles.cellText] }, row.clientName),
-            h(Text, { style: [styles.cell, styles.location, styles.cellText] }, row.clientLocation),
-            h(Text, { style: [styles.cell, styles.route, styles.cellText] }, `${row.from} -> ${row.to}`),
-            h(Text, { style: [styles.cell, styles.mode, styles.cellText] }, modeLabels.get(row.mode) ?? row.mode),
+            { style: styles.headerBlock },
+            h(Text, { style: styles.title }, 'Conveyance Bill Report'),
+            h(
+              Text,
+              { style: styles.sub },
+              `Generated on ${new Date().toISOString().slice(0, 10)} · Range: ${rangeText} (${dateBy}) · Total ${bills.length} bills · ${money(total)} (${takaAmountInWords(total)})`,
+            ),
+          ),
+          h(
+            View,
+            { style: styles.headerRow, fixed: true },
+            h(Text, { style: [styles.cell, styles.date] }, 'Trip Date'),
+            h(Text, { style: [styles.cell, styles.submitted] }, 'Submitted'),
+            h(Text, { style: [styles.cell, styles.user] }, 'Employee'),
+            h(Text, { style: [styles.cell, styles.client] }, 'Project Name'),
+            h(Text, { style: [styles.cell, styles.location] }, 'Client / Location'),
+            h(Text, { style: [styles.cell, styles.route] }, 'Route'),
+            h(Text, { style: [styles.cell, styles.mode] }, 'Mode'),
+            h(Text, { style: [styles.cell, styles.purpose] }, 'Purpose / Notes'),
+            h(Text, { style: [styles.cell, styles.status] }, 'Status'),
+            h(Text, { style: [styles.cell, styles.voucher] }, 'Voucher'),
+            h(Text, { style: [styles.cell, styles.amount] }, 'Amount'),
+          ),
+          bills.map((row, idx) =>
             h(
               View,
-              { style: [styles.cell, styles.purpose] },
-              h(Text, { style: styles.cellText }, row.purpose || '-'),
-              row.companionsText
-                ? h(Text, { style: [styles.cellText, styles.subLine] }, `With: ${row.companionsText}`)
-                : null,
-              row.note
-                ? h(Text, { style: [styles.cellText, styles.subLine] }, `Note: ${row.note}`)
-                : null,
+              {
+                key: row.id,
+                style: idx % 2 === 1 ? [styles.row, styles.rowAlt] : styles.row,
+                wrap: false,
+              },
+              h(Text, { style: [styles.cell, styles.date, styles.cellText] }, row.date.toISOString().slice(0, 10)),
+              h(Text, { style: [styles.cell, styles.submitted, styles.cellText] }, row.submittedAt),
+              h(Text, { style: [styles.cell, styles.user, styles.cellText] }, row.requester),
+              h(Text, { style: [styles.cell, styles.client, styles.cellText] }, row.clientName),
+              h(Text, { style: [styles.cell, styles.location, styles.cellText] }, row.clientLocation),
+              h(Text, { style: [styles.cell, styles.route, styles.cellText] }, `${row.from} -> ${row.to}`),
+              h(Text, { style: [styles.cell, styles.mode, styles.cellText] }, modeLabels.get(row.mode) ?? row.mode),
+              h(
+                View,
+                { style: [styles.cell, styles.purpose] },
+                h(Text, { style: styles.cellText }, row.purpose || '-'),
+                row.companionsText
+                  ? h(Text, { style: [styles.cellText, styles.subLine] }, `With: ${row.companionsText}`)
+                  : null,
+                row.note
+                  ? h(Text, { style: [styles.cellText, styles.subLine] }, `Note: ${row.note}`)
+                  : null,
+              ),
+              h(Text, { style: [styles.cell, styles.status, styles.cellText] }, row.status),
+              h(Text, { style: [styles.cell, styles.voucher, styles.cellText] }, row.voucherNo ?? '-'),
+              h(Text, { style: [styles.cell, styles.amount, styles.cellText] }, money(row.amount)),
             ),
-            h(Text, { style: [styles.cell, styles.status, styles.cellText] }, row.status),
-            h(Text, { style: [styles.cell, styles.voucher, styles.cellText] }, row.voucherNo ?? '-'),
-            h(Text, { style: [styles.cell, styles.amount, styles.cellText] }, money(row.amount)),
+          ),
+          h(
+            View,
+            { style: styles.totalBox, wrap: false },
+            h(Text, { style: styles.totalLabel }, `Total (${bills.length} bills): ${takaAmountInWords(total)}`),
+            h(Text, { style: styles.totalLabel }, money(total)),
+          ),
+          h(
+            View,
+            { style: styles.footer, fixed: true },
+            h(Text, null, 'Aesthetic Interior — Conveyance Bill Report'),
+            h(Text, {
+              render: ({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) =>
+                `Page ${pageNumber} of ${totalPages}`,
+            }),
           ),
         ),
-        h(
-          View,
-          { style: styles.totalBox, wrap: false },
-          h(Text, { style: styles.totalLabel }, `Total (${bills.length} bills): ${takaAmountInWords(total)}`),
-          h(Text, { style: styles.totalLabel }, money(total)),
-        ),
-        h(
-          View,
-          { style: styles.footer, fixed: true },
-          h(Text, null, 'Aesthetic Interior — Conveyance Bill Report'),
-          h(Text, {
-            render: ({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) =>
-              `Page ${pageNumber} of ${totalPages}`,
-          }),
-        ),
-      ),
-    )
+      )
+    }
 
-    const buffer = await renderToBuffer(reportDoc)
+    let buffer: Buffer
+    try {
+      buffer = await renderToBuffer(buildReportDoc(fontFamily))
+    } catch (renderErr) {
+      if (fontFamily === 'Helvetica') throw renderErr
+      console.error('[GET /api/conveyance/report] Font render failed, retrying with Helvetica:', renderErr)
+      buffer = await renderToBuffer(buildReportDoc('Helvetica'))
+    }
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
         'Content-Type': 'application/pdf',
