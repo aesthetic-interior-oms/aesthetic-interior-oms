@@ -267,15 +267,23 @@ export async function downloadMoneyReceiptPDF(data: MoneyReceiptData) {
     doc.setFont("helvetica", "normal")
     doc.text(data.bankName || "—", margin + 4.4, y)
   } else {
-    // Cash / Mobile Banking format: Ref / Tx ID
+    // Cash / Mobile Banking format: Ref / Tx ID (and optional provider for Mobile Banking)
     doc.text("Payment Method:", margin + 0.08, y)
     doc.setFont("helvetica", "normal")
-    doc.text(methodUpper.includes("MOBILE") ? "Mobile Banking" : "Cash", margin + 1.0, y)
+    const isMobile = methodUpper.includes("MOBILE")
+    doc.text(isMobile ? "Mobile Banking" : "Cash", margin + 1.0, y)
 
     doc.setFont("helvetica", "bold")
-    doc.text("Ref / Tx ID:", margin + 2.3, y)
+    doc.text("Ref / Tx ID:", margin + 2.1, y)
     doc.setFont("helvetica", "normal")
-    doc.text(data.referenceNo || data.voucherNo || "—", margin + 3.0, y)
+    doc.text(data.referenceNo || data.voucherNo || "—", margin + 2.8, y)
+
+    if (isMobile && data.bankName) {
+      doc.setFont("helvetica", "bold")
+      doc.text("Provider:", margin + 4.0, y)
+      doc.setFont("helvetica", "normal")
+      doc.text(data.bankName, margin + 4.55, y)
+    }
   }
 
   // Row 3 Horizontal Line
@@ -325,7 +333,7 @@ export async function downloadMoneyReceiptPDF(data: MoneyReceiptData) {
   // Center-Right Signature: Received By Image (PNG format)
   try {
     const accSigImg = new Image()
-    accSigImg.src = "/signature/Accounts_Signature.png"
+    accSigImg.src = "/signature/AccontsSignature2.png"
     await new Promise((resolve) => {
       accSigImg.onload = resolve
       accSigImg.onerror = resolve

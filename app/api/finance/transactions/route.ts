@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server"
 import { TransactionType } from "@/generated/prisma/client"
 import { sendPushToUser } from "@/lib/fcm-service"
 import { releaseVisualizerAfterPaymentGate } from "@/lib/visualizer-release"
+import { validateAndNormalizePaymentDetails } from "@/lib/payment-methods"
 
 export const runtime = "nodejs"
 export const preferredRegion = "sin1"
@@ -158,8 +159,29 @@ export async function POST(request: NextRequest) {
       collectedById?: string
       date?: string
       imageUrl?: string
+      paymentMethod?: string
+      bankName?: string
+      chequeNo?: string
+      chequeDate?: string
+      referenceNo?: string
     }
-    const { type, category, particular, amount, financeAccountId, leadId, visitId, collectedById, date, imageUrl } = body
+    const {
+      type,
+      category,
+      particular,
+      amount,
+      financeAccountId,
+      leadId,
+      visitId,
+      collectedById,
+      date,
+      imageUrl,
+      paymentMethod,
+      bankName,
+      chequeNo,
+      chequeDate,
+      referenceNo,
+    } = body
 
     if (!type || !category || !particular || typeof amount !== "number" || !financeAccountId) {
       return NextResponse.json(
@@ -169,6 +191,17 @@ export async function POST(request: NextRequest) {
     }
     if (!Object.values(TransactionType).includes(type as TransactionType)) {
       return NextResponse.json({ success: false, error: "Invalid transaction type" }, { status: 400 })
+    }
+
+    const paymentValidation = validateAndNormalizePaymentDetails({
+      paymentMethod,
+      bankName,
+      chequeNo,
+      chequeDate,
+      referenceNo,
+    })
+    if ("error" in paymentValidation) {
+      return NextResponse.json({ success: false, error: paymentValidation.error }, { status: 400 })
     }
 
     // If visitId is provided but no leadId, auto-fill leadId from the visit
@@ -219,6 +252,11 @@ export async function POST(request: NextRequest) {
           recordedById: user.id,
           date: date ? new Date(date) : new Date(),
           imageUrl: imageUrl || null,
+          paymentMethod: paymentValidation.paymentMethod,
+          bankName: paymentValidation.bankName,
+          chequeNo: paymentValidation.chequeNo,
+          chequeDate: paymentValidation.chequeDate,
+          referenceNo: paymentValidation.referenceNo,
         }
       })
 

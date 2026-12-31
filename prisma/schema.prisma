@@ -1018,6 +1018,11 @@ model Transaction {
   collectedById    String?
   financeAccountId String?
   imageUrl         String?
+  paymentMethod    String?
+  referenceNo      String?
+  bankName         String?
+  chequeNo         String?
+  chequeDate       DateTime?
   collectedBy      User?           @relation("TransactionCollector", fields: [collectedById], references: [id])
   financeAccount   FinanceAccount? @relation(fields: [financeAccountId], references: [id])
   lead             Lead?           @relation(fields: [leadId], references: [id])

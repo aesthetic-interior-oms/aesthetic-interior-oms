@@ -69,6 +69,12 @@ import {
 } from "lucide-react"
 import { uploadDirectGCSFile } from "@/lib/client-gcs-upload"
 import { downloadMoneyReceiptPDF } from "@/lib/money-receipt-pdf"
+import {
+  PAYMENT_METHOD_OPTIONS,
+  formatPaymentMethodLabel,
+  validateAndNormalizePaymentDetails,
+  type PaymentMethodType,
+} from "@/lib/payment-methods"
 
 // Category display mapping
 type TransactionCategoryType = "OUTFLOW" | "INFLOW"
@@ -208,6 +214,11 @@ export default function FinanceDashboard() {
   const [account, setAccount] = useState<string>("")
   const [leadId, setLeadId] = useState<string>("none")
   const [date, setDate] = useState(new Date().toISOString().split("T")[0])
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>("CASH")
+  const [bankName, setBankName] = useState("")
+  const [chequeNo, setChequeNo] = useState("")
+  const [chequeDate, setChequeDate] = useState("")
+  const [referenceNo, setReferenceNo] = useState("")
 
   // Visit Picker States (for SITE_VISIT_PAYMENT category)
   const [visitId, setVisitId] = useState<string | null>(null)
@@ -534,6 +545,18 @@ export default function FinanceDashboard() {
       return
     }
 
+    const paymentValidation = validateAndNormalizePaymentDetails({
+      paymentMethod,
+      bankName,
+      chequeNo,
+      chequeDate,
+      referenceNo,
+    })
+    if ("error" in paymentValidation) {
+      toast.error(paymentValidation.error)
+      return
+    }
+
     try {
       setIsUploading(true)
       let uploadedImageUrl = null
@@ -561,6 +584,11 @@ export default function FinanceDashboard() {
         visitId,
         collectedById,
         date,
+        paymentMethod: paymentValidation.paymentMethod,
+        bankName: paymentValidation.bankName,
+        chequeNo: paymentValidation.chequeNo,
+        chequeDate: paymentValidation.chequeDate ? paymentValidation.chequeDate.toISOString() : null,
+        referenceNo: paymentValidation.referenceNo,
       }
       if (uploadedImageUrl) {
         payload.imageUrl = uploadedImageUrl
@@ -617,6 +645,11 @@ export default function FinanceDashboard() {
     setAccount(tx.financeAccountId)
     setLeadId(tx.leadId || "none")
     setDate(new Date(tx.date).toISOString().split("T")[0])
+    setPaymentMethod((tx.paymentMethod as PaymentMethodType) || "CASH")
+    setBankName(tx.bankName || "")
+    setChequeNo(tx.chequeNo || "")
+    setChequeDate(tx.chequeDate ? new Date(tx.chequeDate).toISOString().split("T")[0] : "")
+    setReferenceNo(tx.referenceNo || "")
     setPreviewUrl(tx.imageUrl || null)
     setImageFile(null)
     setIsLogOpen(true)
@@ -626,6 +659,11 @@ export default function FinanceDashboard() {
     setEditingTxId(null)
     setParticular("")
     setAmount("")
+    setPaymentMethod("CASH")
+    setBankName("")
+    setChequeNo("")
+    setChequeDate("")
+    setReferenceNo("")
     setImageFile(null)
     setPreviewUrl(null)
     setSelectedVendorId("")
@@ -660,8 +698,11 @@ export default function FinanceDashboard() {
       payerName: tx.lead?.name || tx.particular,
       payerPhone: tx.lead?.phone || null,
       payerAddress: tx.lead?.location || null,
-      paymentMethod: tx.category === "SITE_VISIT_PAYMENT" ? "CASH" : "BANK_TRANSFER",
-      referenceNo: tx.voucherNo || (tx.serialNo ? `VCH-${tx.serialNo}` : undefined),
+      paymentMethod: tx.paymentMethod || (tx.category === "SITE_VISIT_PAYMENT" ? "CASH" : "BANK_TRANSFER"),
+      referenceNo: tx.referenceNo || tx.voucherNo || (tx.serialNo ? `VCH-${tx.serialNo}` : undefined),
+      bankName: tx.bankName || null,
+      chequeNo: tx.chequeNo || null,
+      chequeDate: tx.chequeDate || null,
       purpose: CATEGORY_LABELS[tx.category] || tx.particular,
       amount: tx.amount,
     })
@@ -1395,6 +1436,125 @@ export default function FinanceDashboard() {
                 </div>
               </div>
 
+              {category !== "VENDOR_PAYMENT" && (
+                <div className="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">Payment Type *</label>
+                    <Select
+                      value={paymentMethod}
+                      onValueChange={(val) => setPaymentMethod(val as PaymentMethodType)}
+                    >
+                      <SelectTrigger className="h-9 text-xs bg-background">
+                        <SelectValue placeholder="Select payment type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {paymentMethod === "CHEQUE" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold">Cheque No. *</label>
+                        <Input
+                          placeholder="e.g. CHQ-458921"
+                          value={chequeNo}
+                          onChange={(e) => setChequeNo(e.target.value)}
+                          required
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold">Bank Name *</label>
+                        <Input
+                          placeholder="e.g. City Bank"
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          required
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[11px] font-semibold">Cheque Date *</label>
+                        <Input
+                          type="date"
+                          value={chequeDate}
+                          onChange={(e) => setChequeDate(e.target.value)}
+                          required
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentMethod === "BANK_TRANSFER" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold">Bank Name *</label>
+                        <Input
+                          placeholder="e.g. BRAC Bank"
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          required
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold">Ref / Tx ID *</label>
+                        <Input
+                          placeholder="e.g. NPSB-8839201"
+                          value={referenceNo}
+                          onChange={(e) => setReferenceNo(e.target.value)}
+                          required
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentMethod === "MOBILE_BANKING" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold">Provider / Wallet</label>
+                        <Input
+                          placeholder="e.g. bKash, Nagad, Rocket"
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold">Ref / Tx ID *</label>
+                        <Input
+                          placeholder="e.g. BKS9X2019A"
+                          value={referenceNo}
+                          onChange={(e) => setReferenceNo(e.target.value)}
+                          required
+                          className="h-8 text-xs bg-background"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {paymentMethod === "CASH" && (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold">Ref / Receipt No. (Optional)</label>
+                      <Input
+                        placeholder="e.g. Hand Receipt #104"
+                        value={referenceNo}
+                        onChange={(e) => setReferenceNo(e.target.value)}
+                        className="h-8 text-xs bg-background"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label className="text-xs font-semibold">
                   Particulars / Description {category === "VENDOR_PAYMENT" ? "(Optional Note)" : ""}
@@ -1723,8 +1883,17 @@ export default function FinanceDashboard() {
                                   day: "numeric",
                                 })}
                               </td>
-                              <td className="p-3 font-medium max-w-[150px] lg:max-w-[250px] truncate" title={tx.particular}>
-                                {tx.particular}
+                              <td className="p-3 font-medium max-w-[150px] lg:max-w-[250px]" title={tx.particular}>
+                                <div className="truncate">{tx.particular}</div>
+                                {tx.paymentMethod && (
+                                  <div className="text-[10px] text-muted-foreground font-normal truncate mt-0.5">
+                                    {formatPaymentMethodLabel(tx.paymentMethod)}
+                                    {tx.chequeNo ? ` • #${tx.chequeNo}` : ""}
+                                    {tx.bankName ? ` • ${tx.bankName}` : ""}
+                                    {tx.referenceNo && tx.referenceNo !== tx.chequeNo ? ` • Ref: ${tx.referenceNo}` : ""}
+                                    {tx.chequeDate ? ` • ${new Date(tx.chequeDate).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}` : ""}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-3 text-xs">
                                 {tx.lead ? (

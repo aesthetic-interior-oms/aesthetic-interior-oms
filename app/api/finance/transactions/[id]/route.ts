@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { auth } from "@clerk/nextjs/server"
+import { validateAndNormalizePaymentDetails } from "@/lib/payment-methods"
 
 export const runtime = "nodejs"
 export const preferredRegion = "sin1"
@@ -32,7 +33,20 @@ export async function PATCH(
     }
 
     const body = await request.json()
-    const { type, category, particular, amount, financeAccountId, leadId, date } = body
+    const {
+      type,
+      category,
+      particular,
+      amount,
+      financeAccountId,
+      leadId,
+      date,
+      paymentMethod,
+      bankName,
+      chequeNo,
+      chequeDate,
+      referenceNo,
+    } = body
 
     const existingTx = await prisma.transaction.findUnique({ where: { id } })
     if (!existingTx) {
@@ -74,6 +88,30 @@ export async function PATCH(
     if (financeAccountId !== undefined) updateData.financeAccountId = financeAccountId
     if (leadId !== undefined) updateData.leadId = leadId || null
     if (date !== undefined) updateData.date = new Date(date)
+
+    if (
+      paymentMethod !== undefined ||
+      bankName !== undefined ||
+      chequeNo !== undefined ||
+      chequeDate !== undefined ||
+      referenceNo !== undefined
+    ) {
+      const paymentValidation = validateAndNormalizePaymentDetails({
+        paymentMethod: paymentMethod !== undefined ? paymentMethod : existingTx.paymentMethod,
+        bankName: bankName !== undefined ? bankName : existingTx.bankName,
+        chequeNo: chequeNo !== undefined ? chequeNo : existingTx.chequeNo,
+        chequeDate: chequeDate !== undefined ? chequeDate : existingTx.chequeDate,
+        referenceNo: referenceNo !== undefined ? referenceNo : existingTx.referenceNo,
+      })
+      if ("error" in paymentValidation) {
+        return NextResponse.json({ success: false, error: paymentValidation.error }, { status: 400 })
+      }
+      updateData.paymentMethod = paymentValidation.paymentMethod
+      updateData.bankName = paymentValidation.bankName
+      updateData.chequeNo = paymentValidation.chequeNo
+      updateData.chequeDate = paymentValidation.chequeDate
+      updateData.referenceNo = paymentValidation.referenceNo
+    }
 
     const transaction = await prisma.transaction.update({
       where: { id },

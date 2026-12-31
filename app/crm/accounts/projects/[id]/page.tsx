@@ -16,6 +16,7 @@ import { buildShortPreviewUrl } from '@/lib/short-quotation-preview-sync'
 import ProjectVendorsTab from '@/components/vendors/project-vendors-tab'
 import ProjectVirtualInventoryTab from '@/components/crm/projects/project-virtual-inventory-tab'
 import { downloadMoneyReceiptPDF } from '@/lib/money-receipt-pdf'
+import { formatPaymentMethodLabel } from '@/lib/payment-methods'
 
 const CATEGORY_LABELS: Record<string, string> = {
   CLIENT_DEPOSIT: 'Client Deposit',
@@ -136,8 +137,11 @@ export default function ProjectDetailPage() {
       payerName: report?.lead?.name || tx.particular,
       payerPhone: report?.lead?.phone || null,
       payerAddress: report?.lead?.location || null,
-      paymentMethod: tx.category === 'SITE_VISIT_PAYMENT' ? 'CASH' : 'BANK_TRANSFER',
-      referenceNo: tx.voucherNo || (tx.serialNo ? `VCH-${tx.serialNo}` : undefined),
+      paymentMethod: tx.paymentMethod || (tx.category === 'SITE_VISIT_PAYMENT' ? 'CASH' : 'BANK_TRANSFER'),
+      referenceNo: tx.referenceNo || tx.voucherNo || (tx.serialNo ? `VCH-${tx.serialNo}` : undefined),
+      bankName: tx.bankName || null,
+      chequeNo: tx.chequeNo || null,
+      chequeDate: tx.chequeDate || null,
       purpose: formatCategory(tx.category) || tx.particular,
       amount: tx.amount,
     })
@@ -1585,6 +1589,15 @@ export default function ProjectDetailPage() {
                           </td>
                           <td className="p-3 text-sm max-w-[160px] lg:max-w-[220px]">
                             <div className="truncate" title={tx.particular}>{tx.particular}</div>
+                            {!isProcurement && tx.paymentMethod && (
+                              <div className="text-[10px] text-muted-foreground mt-0.5 truncate">
+                                {formatPaymentMethodLabel(tx.paymentMethod)}
+                                {tx.chequeNo ? ` • #${tx.chequeNo}` : ''}
+                                {tx.bankName ? ` • ${tx.bankName}` : ''}
+                                {tx.referenceNo && tx.referenceNo !== tx.chequeNo ? ` • Ref: ${tx.referenceNo}` : ''}
+                                {tx.chequeDate ? ` • ${new Date(tx.chequeDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                              </div>
+                            )}
                             {isProcurement && tx.supplierName && (
                               <div className="text-[10px] text-muted-foreground mt-0.5">Supplier: <span className="font-medium text-foreground">{tx.supplierName}</span></div>
                             )}
