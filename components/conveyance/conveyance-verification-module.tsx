@@ -44,6 +44,10 @@ import {
 } from '@/components/conveyance/conveyance-otp-payment-dialog'
 import { ColumnLayoutDialog } from '@/components/conveyance/column-layout-dialog'
 import {
+  ImageDownloadModal,
+  type ImageDownloadItem,
+} from '@/components/conveyance/image-download-modal'
+import {
   ALL_CONVEYANCE_COLUMNS,
   CONVEYANCE_COLUMNS,
   EMPTY_COLUMN_LAYOUT_CONFIG,
@@ -324,6 +328,7 @@ export function ConveyanceVerificationModule({
   const [workingId, setWorkingId] = useState('')
   const [exporting, setExporting] = useState(false)
   const [downloadingImages, setDownloadingImages] = useState(false)
+  const [imageModalOpen, setImageModalOpen] = useState(false)
   const [viewMode, setViewMode] = useState<'cheque' | 'list'>(initialViewMode)
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({})
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, { approvedAmount: string; note: string }>>({})
@@ -887,9 +892,9 @@ export function ConveyanceVerificationModule({
     return filteredRequests.filter((r) => getEffectiveConveyanceImageUrls(r).length > 0)
   }, [filteredRequests, selectedIds])
 
-  const downloadAllImages = async () => {
-    if (downloadableImageRequests.length === 0) {
-      toast.error('No attached images found in the current list.')
+  const downloadImagesByIds = async (ids: string[]) => {
+    if (ids.length === 0) {
+      toast.error('Select at least one image to download.')
       return
     }
     setDownloadingImages(true)
@@ -897,9 +902,7 @@ export function ConveyanceVerificationModule({
       const response = await fetch('/api/conveyance/download-images', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ids: downloadableImageRequests.map((r) => r.id),
-        }),
+        body: JSON.stringify({ ids }),
       })
       if (!response.ok) {
         const data = await response.json().catch(() => null)
@@ -913,7 +916,7 @@ export function ConveyanceVerificationModule({
       anchor.click()
       URL.revokeObjectURL(url)
       toast.success(
-        `Downloaded ${downloadableImageRequests.length} ${downloadableImageRequests.length === 1 ? 'image' : 'images'} as ZIP.`,
+        `Downloaded ${ids.length} ${ids.length === 1 ? 'image' : 'images'} as ZIP.`,
       )
     } catch (error) {
       toast.error(
@@ -1025,12 +1028,12 @@ export function ConveyanceVerificationModule({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void downloadAllImages()}
+            onClick={() => setImageModalOpen(true)}
             disabled={downloadingImages || loading || downloadableImageRequests.length === 0}
             className="h-9 gap-1.5 text-xs"
             title={
               downloadableImageRequests.length > 0
-                ? `Download ${downloadableImageRequests.length} attached ${downloadableImageRequests.length === 1 ? 'image' : 'images'} as ZIP`
+                ? `Open image manager for ${downloadableImageRequests.length} attached ${downloadableImageRequests.length === 1 ? 'image' : 'images'}`
                 : 'No attached images in current view'
             }
           >
@@ -3607,6 +3610,31 @@ export function ConveyanceVerificationModule({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ImageDownloadModal
+        open={imageModalOpen}
+        onOpenChange={setImageModalOpen}
+        items={downloadableImageRequests
+          .filter((r) => Boolean(r.imageUrl))
+          .map(
+            (r): ImageDownloadItem => ({
+              id: r.id,
+              voucherNo: r.voucherNo,
+              requesterName: r.requester.fullName,
+              clientName: r.clientName,
+              clientLocation: r.clientLocation,
+              amount: r.amount,
+              approvedAmount: r.approvedAmount,
+              status: r.status,
+              createdAt: r.createdAt,
+              imageUrl: r.imageUrl!,
+              downloadUrl: buildImageDownloadUrl(r),
+            }),
+          )}
+        downloadingZip={downloadingImages}
+        onDownloadZip={downloadImagesByIds}
+        formatMoney={money}
+      />
     </div>
   )
 }
