@@ -13,10 +13,29 @@ export const preferredRegion = 'sin1'
 
 let registeredFontFamily: 'Noto Sans Bengali' | 'Helvetica' | null = null
 
+/**
+ * Renames the OpenType GPOS table to `gpos` in memory so fontkit keeps GSUB
+ * (Bengali conjuncts/ligatures) intact without hitting its null-anchor
+ * `xCoordinate` crash on consecutive Bengali combining marks.
+ */
+function stripBrokenGposTable(buf: Buffer): Buffer {
+  if (buf.length < 12) return buf
+  const copy = Buffer.from(buf)
+  const numTables = copy.readUInt16BE(4)
+  for (let i = 0; i < numTables; i++) {
+    const off = 12 + i * 16
+    if (off + 4 > copy.length) break
+    if (copy.toString('ascii', off, off + 4) === 'GPOS') {
+      copy.write('gpos', off, 4, 'ascii')
+    }
+  }
+  return copy
+}
+
 async function loadFontDataUri(fileName: string, origin: string): Promise<string | null> {
   const localPath = path.join(process.cwd(), 'public', 'fonts', fileName)
   try {
-    const buf = await fs.readFile(localPath)
+    const buf = stripBrokenGposTable(await fs.readFile(localPath))
     return `data:font/ttf;base64,${buf.toString('base64')}`
   } catch {
     // Fallback to HTTP fetch from app origin (Vercel excludes ./public/** from serverless bundle)
@@ -25,7 +44,7 @@ async function loadFontDataUri(fileName: string, origin: string): Promise<string
   try {
     const res = await fetch(`${origin}/fonts/${fileName}`, { cache: 'force-cache' })
     if (!res.ok) return null
-    const buf = Buffer.from(await res.arrayBuffer())
+    const buf = stripBrokenGposTable(Buffer.from(await res.arrayBuffer()))
     return `data:font/ttf;base64,${buf.toString('base64')}`
   } catch {
     return null
