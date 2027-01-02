@@ -3,8 +3,9 @@ import prisma from '@/lib/prisma'
 import { getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
-import { parseConveyancePaymentDetails } from '@/lib/conveyance-payment'
+import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
+import { executeBkashB2CPayout } from '@/lib/bkash-payout'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -40,7 +41,7 @@ export async function POST(request: NextRequest) {
   if (!parsedPayment.ok) {
     return NextResponse.json({ success: false, error: parsedPayment.error }, { status: 400 })
   }
-  const paymentDetails = parsedPayment.details
+  let paymentDetails: ConveyancePaymentDetails = parsedPayment.details
 
   const otp = await prisma.conveyancePaymentOtp.findUnique({
     where: { id: otpId },
@@ -137,6 +138,34 @@ export async function POST(request: NextRequest) {
       { success: false, error: 'No approved requests remain in this batch.' },
       { status: 409 },
     )
+  }
+
+  const wantsDirectBkash =
+    Boolean(body?.paymentDetails?.bkashDirectPayout) &&
+    paymentDetails.method === 'MOBILE_BANKING' &&
+    paymentDetails.mobileProvider === 'bKash'
+
+  if (wantsDirectBkash) {
+    const batchAmount = roundMoney(
+      existing.reduce((sum, row) => sum + (row.approvedAmount ?? row.amount), 0),
+    )
+    const invoiceNo = `OTP-${otp.id.slice(-8).toUpperCase()}-${Date.now().toString().slice(-5)}`
+    const bkashRes = await executeBkashB2CPayout({
+      amount: batchAmount,
+      receiverMobileNumber: paymentDetails.receiverMobileNumber ?? '',
+      merchantInvoiceNumber: invoiceNo,
+    })
+    if (!bkashRes.ok) {
+      return NextResponse.json({ success: false, error: bkashRes.error }, { status: 502 })
+    }
+    paymentDetails = {
+      ...paymentDetails,
+      bkashDirectPayout: true,
+      bkashTrxId: bkashRes.trxID,
+      bkashPaymentId: bkashRes.paymentID,
+      bkashTransactionStatus: bkashRes.transactionStatus,
+      bkashPayoutMode: bkashRes.mode,
+    }
   }
 
   const updatedRows = await prisma.$transaction(async (tx) => {

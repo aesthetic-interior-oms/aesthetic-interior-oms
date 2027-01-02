@@ -204,6 +204,7 @@ type Payload = {
   monthGroups: Array<{ month: string; dates: DateGroup[] }>
   statusCounts?: Record<string, number>
   paymentAccounts?: ConveyancePaymentAccountsConfig | null
+  bkashPayoutStatus?: { configured: boolean; mode: 'sandbox' | 'production' } | null
   projectClients?: ConveyanceProjectClientItem[]
   permissions?: Permissions
 }
@@ -632,6 +633,7 @@ export function ConveyanceVerificationModule({
   }
 
   const savedPaymentAccounts = payload?.paymentAccounts ?? EMPTY_PAYMENT_ACCOUNTS_CONFIG
+  const bkashPayoutStatus = payload?.bkashPayoutStatus ?? null
 
   const handleConfirmAction = async () => {
     if (!reviewDialog.request || !reviewDialog.action) return
@@ -643,7 +645,14 @@ export function ConveyanceVerificationModule({
         toast.error(parsed.error)
         return
       }
-      resolvedPaymentDetails = parsed.details
+      resolvedPaymentDetails = {
+        ...parsed.details,
+        ...(singlePayForm.bkashDirectPayout &&
+        parsed.details.method === 'MOBILE_BANKING' &&
+        parsed.details.mobileProvider === 'bKash'
+          ? { bkashDirectPayout: true }
+          : {}),
+      }
     }
     setReviewDialog((prev) => ({ ...prev, open: false }))
     await submitVerificationAction(request, action, note, approvedAmount, resolvedPaymentDetails)
@@ -3334,6 +3343,7 @@ export function ConveyanceVerificationModule({
               value={singlePayForm}
               onChange={setSinglePayForm}
               accounts={savedPaymentAccounts}
+              bkashPayoutStatus={bkashPayoutStatus}
               onOpenSettings={() => setAccountsSettingsOpen(true)}
             />
           )}
@@ -3413,6 +3423,7 @@ export function ConveyanceVerificationModule({
           }),
         )}
         accounts={savedPaymentAccounts}
+        bkashPayoutStatus={bkashPayoutStatus}
         onOpenSettings={() => setAccountsSettingsOpen(true)}
         onCompleted={async () => {
           await load()

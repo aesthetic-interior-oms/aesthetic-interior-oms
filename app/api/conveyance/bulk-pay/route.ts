@@ -4,8 +4,9 @@ import prisma from '@/lib/prisma'
 import { getConveyanceActor, isConveyanceAccounts } from '@/lib/conveyance'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
-import { parseConveyancePaymentDetails } from '@/lib/conveyance-payment'
+import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
+import { executeBkashB2CPayout } from '@/lib/bkash-payout'
 
 export const runtime = 'nodejs'
 export const preferredRegion = 'sin1'
@@ -60,10 +61,69 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const wantsDirectBkash =
+    Boolean(body?.paymentDetails?.bkashDirectPayout) &&
+    paymentDetails.method === 'MOBILE_BANKING' &&
+    paymentDetails.mobileProvider === 'bKash'
+
+  const eligibleWithPayout: Array<{
+    current: (typeof eligible)[number]
+    resolvedPaymentDetails: ConveyancePaymentDetails
+  }> = []
+  const failedPayouts: Array<{ id: string; voucherNo: string | null; error: string }> = []
+
+  if (wantsDirectBkash) {
+    for (const current of eligible) {
+      const payoutAmount = current.approvedAmount ?? current.amount
+      const invoiceNo =
+        current.voucherNo ||
+        `CONV-${current.id.slice(-8).toUpperCase()}-${Date.now().toString().slice(-5)}`
+      const bkashRes = await executeBkashB2CPayout({
+        amount: payoutAmount,
+        receiverMobileNumber: paymentDetails.receiverMobileNumber ?? '',
+        merchantInvoiceNumber: invoiceNo,
+      })
+      if (!bkashRes.ok) {
+        failedPayouts.push({
+          id: current.id,
+          voucherNo: current.voucherNo,
+          error: bkashRes.error,
+        })
+        continue
+      }
+      eligibleWithPayout.push({
+        current,
+        resolvedPaymentDetails: {
+          ...paymentDetails,
+          bkashDirectPayout: true,
+          bkashTrxId: bkashRes.trxID,
+          bkashPaymentId: bkashRes.paymentID,
+          bkashTransactionStatus: bkashRes.transactionStatus,
+          bkashPayoutMode: bkashRes.mode,
+        },
+      })
+    }
+
+    if (eligibleWithPayout.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: failedPayouts[0]?.error || 'bKash B2C payout failed for all selected requests.',
+          failedPayouts,
+        },
+        { status: 502 },
+      )
+    }
+  } else {
+    for (const current of eligible) {
+      eligibleWithPayout.push({ current, resolvedPaymentDetails: paymentDetails })
+    }
+  }
+
   const now = new Date()
   const updatedRows = await prisma.$transaction(async (tx) => {
     const results = []
-    for (const current of eligible) {
+    for (const { current, resolvedPaymentDetails } of eligibleWithPayout) {
       const beforeData = JSON.parse(JSON.stringify(current))
       const row = await tx.conveyanceRequest.update({
         where: { id: current.id },
@@ -79,7 +139,7 @@ export async function POST(request: NextRequest) {
         },
       })
       const afterPayload = JSON.parse(JSON.stringify(row)) as Record<string, unknown>
-      afterPayload.paymentDetails = paymentDetails
+      afterPayload.paymentDetails = resolvedPaymentDetails
       await tx.conveyanceAuditLog.create({
         data: {
           requestId: current.id,
@@ -126,5 +186,6 @@ export async function POST(request: NextRequest) {
     success: true,
     updatedCount: updatedRows.length,
     skippedCount: ids.length - updatedRows.length,
+    failedPayouts,
   })
 }

@@ -31,6 +31,11 @@ export type ConveyancePaymentDetails = {
   ourMobileNumber?: string
   ourAccountName?: string
   receiverMobileNumber?: string
+  bkashDirectPayout?: boolean
+  bkashTrxId?: string | null
+  bkashPaymentId?: string | null
+  bkashTransactionStatus?: string | null
+  bkashPayoutMode?: 'sandbox' | 'production' | null
   ourBankName?: string
   ourBankAccountName?: string
   ourBankAccountNumber?: string
@@ -179,7 +184,8 @@ export function formatPaymentMethodLabel(details: ConveyancePaymentDetails | nul
   if (!details) return '—'
   if (details.method === 'CASH') return 'Cash'
   if (details.method === 'MOBILE_BANKING') {
-    return `${details.mobileProvider ?? 'Mobile Banking'} (${details.ourMobileNumber ?? ''})`
+    const trxSuffix = details.bkashTrxId ? ` · TrxID: ${details.bkashTrxId}` : ''
+    return `${details.mobileProvider ?? 'Mobile Banking'} (${details.ourMobileNumber ?? ''})${trxSuffix}`
   }
   return `Bank: ${details.ourBankName ?? 'Bank'} (${details.ourBankAccountNumber ?? ''})`
 }

@@ -51,6 +51,7 @@ type Props = {
   onOpenChange: (open: boolean) => void
   requests: OtpShortlistRequest[]
   accounts: ConveyancePaymentAccountsConfig
+  bkashPayoutStatus?: { configured: boolean; mode: 'sandbox' | 'production' } | null
   onOpenSettings: () => void
   onCompleted: () => void | Promise<void>
 }
@@ -63,6 +64,7 @@ export function ConveyanceOtpPaymentDialog({
   onOpenChange,
   requests,
   accounts,
+  bkashPayoutStatus,
   onOpenSettings,
   onCompleted,
 }: Props) {
@@ -217,7 +219,14 @@ export function ConveyanceOtpPaymentDialog({
         body: JSON.stringify({
           otpId: state.otpId,
           code,
-          paymentDetails: parsedPayment.details,
+          paymentDetails: {
+            ...parsedPayment.details,
+            ...(paymentForm.bkashDirectPayout &&
+            parsedPayment.details.method === 'MOBILE_BANKING' &&
+            parsedPayment.details.mobileProvider === 'bKash'
+              ? { bkashDirectPayout: true }
+              : {}),
+          },
           accountsNote: accountsNote.trim() || undefined,
         }),
       })
@@ -278,6 +287,7 @@ export function ConveyanceOtpPaymentDialog({
               value={paymentForm}
               onChange={setPaymentForm}
               accounts={accounts}
+              bkashPayoutStatus={bkashPayoutStatus}
               onOpenSettings={onOpenSettings}
             />
             <div className="space-y-1">

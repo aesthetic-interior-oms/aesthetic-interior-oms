@@ -5,6 +5,7 @@ import { canManageConveyanceHistory, canVerifyConveyance, getConveyanceActor, is
 import { getEffectiveConveyanceImageUrls, parseConveyanceBills, parseConveyanceCompanions, parseConveyanceImageUrls, takaAmountInWords } from '@/lib/conveyance-bills'
 import { parseConveyancePaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
+import { executeBkashB2CPayout } from '@/lib/bkash-payout'
 import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
 import { normalizeDepartmentName } from '@/lib/department-normalization'
 import { sendPushToUser } from '@/lib/fcm-service'
@@ -333,6 +334,34 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       return NextResponse.json({ success: false, error: parsedPayment.error }, { status: 400 })
     }
     paymentDetails = parsedPayment.details
+
+    const wantsDirectBkash =
+      Boolean(body?.paymentDetails?.bkashDirectPayout) &&
+      paymentDetails.method === 'MOBILE_BANKING' &&
+      paymentDetails.mobileProvider === 'bKash'
+
+    if (wantsDirectBkash) {
+      const payoutAmount = current.approvedAmount ?? current.amount
+      const invoiceNo =
+        current.voucherNo ||
+        `CONV-${current.id.slice(-8).toUpperCase()}-${Date.now().toString().slice(-5)}`
+      const bkashRes = await executeBkashB2CPayout({
+        amount: payoutAmount,
+        receiverMobileNumber: paymentDetails.receiverMobileNumber ?? '',
+        merchantInvoiceNumber: invoiceNo,
+      })
+      if (!bkashRes.ok) {
+        return NextResponse.json({ success: false, error: bkashRes.error }, { status: 502 })
+      }
+      paymentDetails = {
+        ...paymentDetails,
+        bkashDirectPayout: true,
+        bkashTrxId: bkashRes.trxID,
+        bkashPaymentId: bkashRes.paymentID,
+        bkashTransactionStatus: bkashRes.transactionStatus,
+        bkashPayoutMode: bkashRes.mode,
+      }
+    }
   }
 
   const originalAmount = current.amount

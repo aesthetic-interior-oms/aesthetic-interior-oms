@@ -177,8 +177,15 @@ export function PaymentLogDialog({
                         {!pd || pd.method === 'CASH' ? (
                           <span className="text-muted-foreground">—</span>
                         ) : pd.method === 'MOBILE_BANKING' ? (
-                          <div className="font-mono text-foreground">
-                            {pd.mobileProvider}: {pd.receiverMobileNumber}
+                          <div className="space-y-0.5">
+                            <div className="font-mono text-foreground">
+                              {pd.mobileProvider}: {pd.receiverMobileNumber}
+                            </div>
+                            {pd.bkashTrxId && (
+                              <div className="text-[10px] font-mono text-pink-700 dark:text-pink-400 font-semibold">
+                                TrxID: {pd.bkashTrxId}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div>

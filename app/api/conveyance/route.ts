@@ -20,6 +20,7 @@ import {
 import { getEffectiveConveyanceImageUrls, parseConveyanceBills, parseConveyanceCompanions, parseConveyanceImageUrls, takaAmountInWords } from '@/lib/conveyance-bills'
 import { extractPaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
+import { getBkashPayoutStatus } from '@/lib/bkash-payout'
 import { matchLinkedSiteWorkForConveyance } from '@/lib/conveyance-project-clients'
 import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
@@ -416,6 +417,7 @@ export async function GET(request: NextRequest) {
     monthGroups: [...monthGroups.entries()].map(([month, dates]) => ({ month, dates })),
     statusCounts,
     paymentAccounts,
+    bkashPayoutStatus: manage ? getBkashPayoutStatus() : null,
     projectClients: projectClients.filter((item) => item.isActive),
     permissions: {
       canApprove: canVerifyConveyance(actor),

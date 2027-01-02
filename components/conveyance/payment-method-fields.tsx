@@ -20,6 +20,7 @@ export type PaymentFormState = {
   method: ConveyancePaymentMethod
   ourAccountId: string
   receiverMobileNumber: string
+  bkashDirectPayout: boolean
   receiverBankName: string
   receiverAccountName: string
   receiverAccountNumber: string
@@ -29,6 +30,7 @@ export const INITIAL_PAYMENT_FORM_STATE: PaymentFormState = {
   method: 'CASH',
   ourAccountId: '',
   receiverMobileNumber: '',
+  bkashDirectPayout: false,
   receiverBankName: '',
   receiverAccountName: '',
   receiverAccountNumber: '',
@@ -39,6 +41,7 @@ type Props = {
   onChange: (next: PaymentFormState) => void
   accounts: ConveyancePaymentAccountsConfig
   onOpenSettings: () => void
+  bkashPayoutStatus?: { configured: boolean; mode: 'sandbox' | 'production' } | null
   disabled?: boolean
 }
 
@@ -47,6 +50,7 @@ export function PaymentMethodFields({
   onChange,
   accounts,
   onOpenSettings,
+  bkashPayoutStatus,
   disabled = false,
 }: Props) {
   const selectedMobile = accounts.mobileBanking.find((a) => a.id === value.ourAccountId)
@@ -188,6 +192,47 @@ export function PaymentMethodFields({
               disabled={disabled}
             />
           </div>
+
+          {selectedMobile?.provider === 'bKash' && (
+            <div className="rounded-md border border-pink-200 dark:border-pink-900 bg-pink-50/60 dark:bg-pink-950/20 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={value.bkashDirectPayout}
+                    disabled={disabled || !bkashPayoutStatus?.configured}
+                    onChange={(e) =>
+                      onChange({ ...value, bkashDirectPayout: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-pink-600 cursor-pointer disabled:opacity-50"
+                  />
+                  <span>Send money directly via bKash B2C Payout API</span>
+                </label>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-background text-muted-foreground">
+                  {bkashPayoutStatus?.configured
+                    ? `API Ready (${bkashPayoutStatus.mode})`
+                    : 'API Credentials Pending'}
+                </span>
+              </div>
+              {!bkashPayoutStatus?.configured ? (
+                <p className="text-[10px] text-muted-foreground leading-relaxed">
+                  To transfer money directly from Aesthetic CRM, add your bKash B2C Payout credentials (
+                  <code className="font-mono">BKASH_PAYOUT_APP_KEY</code>,{' '}
+                  <code className="font-mono">BKASH_PAYOUT_APP_SECRET</code>,{' '}
+                  <code className="font-mono">BKASH_PAYOUT_USERNAME</code>,{' '}
+                  <code className="font-mono">BKASH_PAYOUT_PASSWORD</code>) in Vercel Environment Variables. Until then, payments are recorded manually.
+                </p>
+              ) : value.bkashDirectPayout ? (
+                <p className="text-[10px] text-pink-700 dark:text-pink-300">
+                  Clicking Confirm will immediately send the approved ৳ amount to the receiver&apos;s bKash number and log the bKash TrxID.
+                </p>
+              ) : (
+                <p className="text-[10px] text-muted-foreground">
+                  Unchecked: records the bKash payment manually without calling the bKash API.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
