@@ -50,6 +50,7 @@ async function authorizedLead(leadId: string) {
     include: {
       agreementDocument: true,
       quotationDrafts: { orderBy: { updatedAt: 'desc' }, select: { id: true, content: true, status: true, grandTotal: true, draftKey: true } },
+      agreementValueLogs: { where: { quotationDraftId: { not: null } }, orderBy: { createdAt: 'desc' }, take: 1, select: { quotationDraftId: true } },
       assignments: { where: { department: LeadAssignmentDepartment.SR_CRM }, orderBy: { createdAt: 'desc' }, take: 1, include: { user: { select: { fullName: true } } } },
     },
   })
@@ -62,8 +63,12 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const { leadId } = await params
     const access = await authorizedLead(leadId)
     if ('response' in access) return access.response
+    const loggedDraftId = access.lead.agreementValueLogs[0]?.quotationDraftId ?? null
     const nonVersionDrafts = access.lead.quotationDrafts.filter((item) => !item.draftKey.includes('version:'))
-    const draft = nonVersionDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content))
+    const draft = (loggedDraftId
+      ? access.lead.quotationDrafts.find((item) => item.id === loggedDraftId && isDetailQuotationContent(item.content))
+      : null)
+      ?? nonVersionDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content))
       ?? nonVersionDrafts.find((item) => isDetailQuotationContent(item.content))
       ?? access.lead.quotationDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content))
       ?? access.lead.quotationDrafts.find((item) => isDetailQuotationContent(item.content))

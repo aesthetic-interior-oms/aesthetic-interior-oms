@@ -3,8 +3,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { calculateQuotationTotals, normalizeQuotationContent } from '@/lib/quotation-calculations'
-import { isDetailQuotationContent } from '@/lib/quotation-document'
+import { isDetailQuotationContent, isShortQuotationContent } from '@/lib/quotation-document'
+import { buildShortQuotationSummary, normalizeShortQuotationContent } from '@/lib/short-quotation-calculations'
+import { getDetailVersionTitle } from '@/lib/detail-quotation-format'
 import type { QuotationDraftContent } from '@/lib/quotation-types'
+import type { ShortQuotationContent } from '@/lib/short-quotation-types'
 
 function toOptionalString(value: string | null): string | null {
   if (!value) return null
@@ -128,6 +131,12 @@ export async function GET(request: NextRequest) {
             updatedAt: true,
           },
         },
+        agreementValueLogs: {
+          where: { quotationDraftId: { not: null } },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { quotationDraftId: true },
+        },
         assignments: {
           where: {
             department: {
@@ -173,30 +182,80 @@ export async function GET(request: NextRequest) {
     })
 
     const data = leads.map((lead) => {
+      const quotationOptions = lead.quotationDrafts.map((draft) => {
+        const raw = draft.content as Record<string, unknown> | null
+        const isShort = isShortQuotationContent(raw)
+        const isDetail = isDetailQuotationContent(raw)
+
+        let subtotal = draft.grandTotal ?? 0
+        let discountAmount = 0
+        let grandTotal = draft.grandTotal ?? 0
+
+        if (isDetail) {
+          const content = normalizeQuotationContent(raw as QuotationDraftContent)
+          const totals = calculateQuotationTotals(content)
+          subtotal = Math.round(totals.subtotal)
+          discountAmount = Math.max(0, Math.round(Number(content.discountAmount) || 0))
+          grandTotal = Math.round(totals.grandTotal)
+        } else if (isShort) {
+          const shortContent = normalizeShortQuotationContent(raw as ShortQuotationContent)
+          const preDiscount = buildShortQuotationSummary({ ...shortContent, discountAmount: 0 })
+          const withDiscount = buildShortQuotationSummary(shortContent)
+          subtotal = Math.round(preDiscount.grandTotal)
+          discountAmount = Math.max(0, Math.round(Number(shortContent.discountAmount) || 0))
+          grandTotal = Math.round(withDiscount.grandTotal)
+        }
+
+        let draftSlot = 1
+        if (draft.draftKey.includes('slot:2')) draftSlot = 2
+        else if (draft.draftKey.includes('slot:3')) draftSlot = 3
+
+        const customTitle =
+          typeof raw?.versionTitle === 'string' && raw.versionTitle.trim()
+            ? raw.versionTitle.trim()
+            : isShort
+              ? 'Short Quotation'
+              : getDetailVersionTitle(draftSlot)
+
+        const suffix = draft.status === 'FINALIZED' ? ' (Finalized)' : ''
+        return {
+          id: draft.id,
+          draftKey: draft.draftKey,
+          quotationType: isShort ? ('SHORT' as const) : ('DETAIL' as const),
+          label: `${customTitle}${suffix}`,
+          status: draft.status,
+          subtotal,
+          discountAmount,
+          grandTotal,
+          slotIndex: draftSlot,
+        }
+      })
+
+      const loggedDraftId = lead.agreementValueLogs[0]?.quotationDraftId ?? null
       const nonVersionDrafts = lead.quotationDrafts.filter((draft) => !draft.draftKey.includes('version:'))
-      const detailDraft =
+      const selectedDraft =
+        (loggedDraftId ? lead.quotationDrafts.find((draft) => draft.id === loggedDraftId) : null) ||
         nonVersionDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
         nonVersionDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
         lead.quotationDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
         lead.quotationDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
+        nonVersionDrafts.find((draft) => draft.status === 'FINALIZED') ||
+        lead.quotationDrafts[0] ||
         null
 
-      let slotIndex = 1
-      if (detailDraft?.draftKey) {
-        if (detailDraft.draftKey.includes('slot:2')) slotIndex = 2
-        else if (detailDraft.draftKey.includes('slot:3')) slotIndex = 3
-        else slotIndex = 1
-      }
+      const selectedOption = selectedDraft
+        ? quotationOptions.find((opt) => opt.id === selectedDraft.id) ?? null
+        : null
 
-      let originalQuotationTotal = detailDraft?.grandTotal ?? 0
-      let discountApplied = 0
+      const detailDraft =
+        (selectedDraft && isDetailQuotationContent(selectedDraft.content) ? selectedDraft : null) ||
+        nonVersionDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
+        nonVersionDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
+        null
 
-      if (detailDraft && isDetailQuotationContent(detailDraft.content)) {
-        const content = normalizeQuotationContent(detailDraft.content as QuotationDraftContent)
-        const totals = calculateQuotationTotals(content)
-        originalQuotationTotal = totals.subtotal
-        discountApplied = Math.max(0, Number(content.discountAmount) || 0)
-      }
+      const slotIndex = selectedOption?.slotIndex ?? 1
+      const originalQuotationTotal = selectedOption?.subtotal ?? 0
+      const discountApplied = selectedOption?.discountAmount ?? 0
 
       const settledAgreementValue =
         lead.agreementValue ??
@@ -213,6 +272,8 @@ export async function GET(request: NextRequest) {
         agreementType: lead.agreementType,
         accountStatus: lead.accountStatus,
         slotIndex,
+        selectedQuotationDraftId: selectedDraft?.id ?? null,
+        quotationOptions,
         originalQuotationTotal,
         discountApplied,
         settledAgreementValue,

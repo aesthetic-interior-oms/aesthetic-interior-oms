@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireDatabaseRoles } from '@/lib/authz'
 import { calculateQuotationTotals, normalizeQuotationContent } from '@/lib/quotation-calculations'
-import { isDetailQuotationContent } from '@/lib/quotation-document'
+import { isDetailQuotationContent, isShortQuotationContent } from '@/lib/quotation-document'
+import { buildShortQuotationSummary, normalizeShortQuotationContent } from '@/lib/short-quotation-calculations'
 import type { QuotationDraftContent } from '@/lib/quotation-types'
+import type { ShortQuotationContent } from '@/lib/short-quotation-types'
 
 const PRODUCTION_STAGES = new Set<LeadStage>([
   LeadStage.PROJECT_SETUP,
@@ -40,7 +42,7 @@ export async function PATCH(
 
     if (!isAdmin && !isSenior) {
       return NextResponse.json(
-        { success: false, error: 'Only Admin or Senior CRM can manage discount values.' },
+        { success: false, error: 'Only Admin or Senior CRM can manage agreement value and discount.' },
         { status: 403 },
       )
     }
@@ -89,112 +91,163 @@ export async function PATCH(
     const mode = body?.mode === 'SETTLED' ? 'SETTLED' : 'DISCOUNT'
     const discountType = body?.discountType === 'PERCENTAGE' ? 'PERCENTAGE' : 'FIXED'
     const note = typeof body?.note === 'string' ? body.note.trim() : ''
+    const requestedDraftId =
+      typeof body?.selectedDraftId === 'string' && body.selectedDraftId.trim() && body.selectedDraftId !== 'NONE'
+        ? body.selectedDraftId.trim()
+        : null
 
     const nonVersionDrafts = lead.quotationDrafts.filter((d) => !d.draftKey.includes('version:'))
-    const detailDraft =
-      nonVersionDrafts.find((d) => d.status === 'FINALIZED' && isDetailQuotationContent(d.content)) ??
-      nonVersionDrafts.find((d) => isDetailQuotationContent(d.content)) ??
-      lead.quotationDrafts.find((d) => d.status === 'FINALIZED' && isDetailQuotationContent(d.content)) ??
-      lead.quotationDrafts.find((d) => isDetailQuotationContent(d.content)) ??
-      null
+    const targetDraft =
+      (requestedDraftId ? lead.quotationDrafts.find((d) => d.id === requestedDraftId) ?? null : null) ||
+      (body?.selectedDraftId === 'NONE'
+        ? null
+        : nonVersionDrafts.find((d) => d.status === 'FINALIZED' && isDetailQuotationContent(d.content)) ??
+          nonVersionDrafts.find((d) => isDetailQuotationContent(d.content)) ??
+          lead.quotationDrafts.find((d) => d.status === 'FINALIZED') ??
+          lead.quotationDrafts[0] ??
+          null)
 
-    if (!detailDraft || !isDetailQuotationContent(detailDraft.content)) {
-      return NextResponse.json(
-        { success: false, error: 'A detail quotation is required before managing discount or settled value.' },
-        { status: 400 },
-      )
-    }
-
-    const normalizedContent = normalizeQuotationContent(detailDraft.content as QuotationDraftContent)
-    const preDiscountTotals = calculateQuotationTotals({
-      ...normalizedContent,
-      discountAmount: 0,
-      discountPercent: 0,
-    })
-    const originalQuotationTotal = Math.max(0, Math.round(preDiscountTotals.subtotal))
-
-    if (originalQuotationTotal <= 0) {
-      return NextResponse.json(
-        { success: false, error: 'Original quotation total must be greater than 0.' },
-        { status: 400 },
-      )
-    }
-
+    let originalQuotationTotal = 0
     let finalDiscountAmount = 0
     let finalDiscountPercent = 0
-    let finalSettledValue = originalQuotationTotal
+    let finalSettledValue = 0
+    let updatedDraftContent: Prisma.InputJsonValue | null = null
+    let slotIndex = 1
 
-    if (mode === 'SETTLED') {
-      const rawSettled = Number(body?.settledValue)
-      if (!Number.isFinite(rawSettled) || rawSettled < 0 || rawSettled > originalQuotationTotal) {
+    if (targetDraft) {
+      if (targetDraft.draftKey.includes('slot:2')) slotIndex = 2
+      else if (targetDraft.draftKey.includes('slot:3')) slotIndex = 3
+
+      const raw = targetDraft.content as Record<string, unknown> | null
+      const isDetail = isDetailQuotationContent(raw)
+      const isShort = isShortQuotationContent(raw)
+
+      if (isDetail) {
+        const normalized = normalizeQuotationContent(raw as QuotationDraftContent)
+        const preDiscount = calculateQuotationTotals({
+          ...normalized,
+          discountAmount: 0,
+          discountPercent: 0,
+        })
+        originalQuotationTotal = Math.max(0, Math.round(preDiscount.subtotal))
+      } else if (isShort) {
+        const normalizedShort = normalizeShortQuotationContent(raw as ShortQuotationContent)
+        const preDiscount = buildShortQuotationSummary({ ...normalizedShort, discountAmount: 0 })
+        originalQuotationTotal = Math.max(0, Math.round(preDiscount.grandTotal))
+      } else {
+        originalQuotationTotal = Math.max(0, Math.round(targetDraft.grandTotal ?? 0))
+      }
+
+      if (originalQuotationTotal <= 0) {
         return NextResponse.json(
-          {
-            success: false,
-            error: `Settled value must be between 0 and ৳ ${originalQuotationTotal.toLocaleString()}.`,
-          },
+          { success: false, error: 'Selected quotation total must be greater than 0.' },
+          { status: 400 },
+        )
+      }
+
+      if (mode === 'SETTLED') {
+        const rawSettled = Number(body?.settledValue)
+        if (!Number.isFinite(rawSettled) || rawSettled < 0 || rawSettled > originalQuotationTotal) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Settled value must be between 0 and ৳ ${originalQuotationTotal.toLocaleString()}.`,
+            },
+            { status: 400 },
+          )
+        }
+        finalSettledValue = Math.round(rawSettled)
+        finalDiscountAmount = Math.max(0, originalQuotationTotal - finalSettledValue)
+        finalDiscountPercent = Number(((finalDiscountAmount / originalQuotationTotal) * 100).toFixed(2))
+      } else if (discountType === 'PERCENTAGE') {
+        const rawPercent = Number(body?.discountValue)
+        if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
+          return NextResponse.json(
+            { success: false, error: 'Discount percentage must be between 0% and 100%.' },
+            { status: 400 },
+          )
+        }
+        finalDiscountPercent = Number(rawPercent.toFixed(2))
+        finalDiscountAmount = Math.min(
+          originalQuotationTotal,
+          Math.max(0, Math.round((originalQuotationTotal * finalDiscountPercent) / 100)),
+        )
+        finalSettledValue = Math.max(0, originalQuotationTotal - finalDiscountAmount)
+      } else {
+        const rawAmount = Number(body?.discountValue)
+        if (!Number.isFinite(rawAmount) || rawAmount < 0 || rawAmount > originalQuotationTotal) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Discount amount must be between 0 and ৳ ${originalQuotationTotal.toLocaleString()}.`,
+            },
+            { status: 400 },
+          )
+        }
+        finalDiscountAmount = Math.round(rawAmount)
+        finalDiscountPercent = Number(((finalDiscountAmount / originalQuotationTotal) * 100).toFixed(2))
+        finalSettledValue = Math.max(0, originalQuotationTotal - finalDiscountAmount)
+      }
+
+      if (isDetail) {
+        const normalized = normalizeQuotationContent(raw as QuotationDraftContent)
+        const updated: QuotationDraftContent = {
+          ...normalized,
+          discountAmount: finalDiscountAmount,
+          discountPercent: discountType === 'PERCENTAGE' && mode === 'DISCOUNT' ? finalDiscountPercent : 0,
+        }
+        const totals = calculateQuotationTotals(updated)
+        finalSettledValue = Math.max(0, Math.round(totals.grandTotal))
+        finalDiscountAmount = Math.max(0, originalQuotationTotal - finalSettledValue)
+        updatedDraftContent = updated as unknown as Prisma.InputJsonValue
+      } else if (isShort) {
+        const normalizedShort = normalizeShortQuotationContent(raw as ShortQuotationContent)
+        const updatedShort: ShortQuotationContent = {
+          ...normalizedShort,
+          discountAmount: finalDiscountAmount,
+        }
+        const summary = buildShortQuotationSummary(updatedShort)
+        finalSettledValue = Math.max(0, Math.round(summary.grandTotal))
+        finalDiscountAmount = Math.max(0, originalQuotationTotal - finalSettledValue)
+        updatedDraftContent = updatedShort as unknown as Prisma.InputJsonValue
+      }
+    } else {
+      // Manual agreement value without a quotation draft
+      const rawSettled = Number(body?.settledValue)
+      if (!Number.isFinite(rawSettled) || rawSettled < 0) {
+        return NextResponse.json(
+          { success: false, error: 'Please enter a valid agreement value (0 or greater).' },
           { status: 400 },
         )
       }
       finalSettledValue = Math.round(rawSettled)
-      finalDiscountAmount = Math.max(0, originalQuotationTotal - finalSettledValue)
-      finalDiscountPercent = Number(((finalDiscountAmount / originalQuotationTotal) * 100).toFixed(2))
-    } else if (discountType === 'PERCENTAGE') {
-      const rawPercent = Number(body?.discountValue)
-      if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
-        return NextResponse.json(
-          { success: false, error: 'Discount percentage must be between 0% and 100%.' },
-          { status: 400 },
-        )
-      }
-      finalDiscountPercent = Number(rawPercent.toFixed(2))
-      finalDiscountAmount = Math.min(
-        originalQuotationTotal,
-        Math.max(0, Math.round((originalQuotationTotal * finalDiscountPercent) / 100)),
-      )
-      finalSettledValue = Math.max(0, originalQuotationTotal - finalDiscountAmount)
-    } else {
-      const rawAmount = Number(body?.discountValue)
-      if (!Number.isFinite(rawAmount) || rawAmount < 0 || rawAmount > originalQuotationTotal) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: `Discount amount must be between 0 and ৳ ${originalQuotationTotal.toLocaleString()}.`,
-          },
-          { status: 400 },
-        )
-      }
-      finalDiscountAmount = Math.round(rawAmount)
-      finalDiscountPercent = Number(((finalDiscountAmount / originalQuotationTotal) * 100).toFixed(2))
-      finalSettledValue = Math.max(0, originalQuotationTotal - finalDiscountAmount)
+      originalQuotationTotal = 0
+      finalDiscountAmount = 0
+      finalDiscountPercent = 0
     }
 
-    const updatedQuotationContent: QuotationDraftContent = {
-      ...normalizedContent,
-      discountAmount: finalDiscountAmount,
-      discountPercent: discountType === 'PERCENTAGE' && mode === 'DISCOUNT' ? finalDiscountPercent : 0,
-    }
-    const updatedTotals = calculateQuotationTotals(updatedQuotationContent)
-    const newGrandTotal = Math.max(0, Math.round(updatedTotals.grandTotal))
-    finalSettledValue = newGrandTotal
-    finalDiscountAmount = Math.max(0, originalQuotationTotal - finalSettledValue)
-
-    const previousSettled = lead.agreementValue ?? detailDraft.grandTotal ?? originalQuotationTotal
+    const previousSettled = lead.agreementValue ?? targetDraft?.grandTotal ?? originalQuotationTotal
     const deltaAmount = finalSettledValue - previousSettled
     const initialAgreementValue = lead.initialAgreementValue ?? previousSettled
 
     const logNote =
       note ||
-      `Honored / Discount updated to ৳ ${finalDiscountAmount.toLocaleString()} (${finalDiscountPercent}%). Settled value: ৳ ${finalSettledValue.toLocaleString()}.`
+      (targetDraft
+        ? `Quotation linked & Honored / Discount updated to ৳ ${finalDiscountAmount.toLocaleString()} (${finalDiscountPercent}%). Agreement value settled at ৳ ${finalSettledValue.toLocaleString()}.`
+        : `Agreement value set manually to ৳ ${finalSettledValue.toLocaleString()}.`)
 
     await prisma.$transaction(async (tx) => {
-      await tx.quotationDraft.update({
-        where: { id: detailDraft.id },
-        data: {
-          content: updatedQuotationContent as unknown as Prisma.InputJsonValue,
-          grandTotal: newGrandTotal,
-          updatedById: auth.actorUserId,
-        },
-      })
+      if (targetDraft) {
+        await tx.quotationDraft.update({
+          where: { id: targetDraft.id },
+          data: {
+            ...(updatedDraftContent ? { content: updatedDraftContent } : {}),
+            grandTotal: finalSettledValue,
+            status: 'FINALIZED',
+            updatedById: auth.actorUserId,
+          },
+        })
+      }
 
       await tx.lead.update({
         where: { id: leadId },
@@ -221,7 +274,7 @@ export async function PATCH(
       await tx.agreementValueLog.create({
         data: {
           leadId,
-          quotationDraftId: detailDraft.id,
+          quotationDraftId: targetDraft?.id ?? null,
           amount: deltaAmount,
           note: logNote,
           createdById: auth.actorUserId,
@@ -242,6 +295,9 @@ export async function PATCH(
       success: true,
       data: {
         leadId,
+        selectedQuotationDraftId: targetDraft?.id ?? null,
+        slotIndex,
+        detailQuotationAvailable: Boolean(targetDraft && isDetailQuotationContent(targetDraft.content)),
         originalQuotationTotal,
         discountApplied: finalDiscountAmount,
         discountPercent: finalDiscountPercent,
@@ -251,7 +307,7 @@ export async function PATCH(
   } catch (error) {
     console.error('[agreement-leads][discount][PATCH]', error)
     return NextResponse.json(
-      { success: false, error: 'Failed to update discount value' },
+      { success: false, error: 'Failed to update agreement value and discount' },
       { status: 500 },
     )
   }
