@@ -53,7 +53,7 @@ async function authorizedLead(leadId: string) {
     include: {
       agreementDocument: true,
       quotationDrafts: { orderBy: { updatedAt: 'desc' }, select: { id: true, content: true, status: true, grandTotal: true, draftKey: true } },
-      agreementValueLogs: { where: { quotationDraftId: { not: null } }, orderBy: { createdAt: 'desc' }, take: 1, select: { quotationDraftId: true } },
+      agreementValueLogs: { orderBy: { createdAt: 'desc' }, take: 1, select: { quotationDraftId: true, versionTitle: true } },
       assignments: { where: { department: LeadAssignmentDepartment.SR_CRM }, orderBy: { createdAt: 'desc' }, take: 1, include: { user: { select: { fullName: true } } } },
     },
   })
@@ -132,17 +132,23 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       }
     })
 
-    const loggedDraftId = access.lead.agreementValueLogs[0]?.quotationDraftId ?? null
+    const latestLog = access.lead.agreementValueLogs[0] ?? null
+    const isExplicitManual = Boolean(
+      !latestLog?.quotationDraftId && latestLog?.versionTitle?.startsWith('MANUAL:'),
+    )
+    const loggedDraftId = latestLog?.quotationDraftId ?? null
     const nonVersionDrafts = access.lead.quotationDrafts.filter((item) => !item.draftKey.includes('version:'))
-    const selectedDraft =
-      (loggedDraftId ? access.lead.quotationDrafts.find((item) => item.id === loggedDraftId) : null) ??
-      nonVersionDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content)) ??
-      nonVersionDrafts.find((item) => isDetailQuotationContent(item.content)) ??
-      access.lead.quotationDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content)) ??
-      access.lead.quotationDrafts.find((item) => isDetailQuotationContent(item.content)) ??
-      nonVersionDrafts.find((item) => item.status === 'FINALIZED') ??
-      access.lead.quotationDrafts[0] ??
-      null
+    const selectedDraft = isExplicitManual
+      ? null
+      : (loggedDraftId ? access.lead.quotationDrafts.find((item) => item.id === loggedDraftId) : null) ??
+        nonVersionDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content)) ??
+        nonVersionDrafts.find((item) => isDetailQuotationContent(item.content)) ??
+        access.lead.quotationDrafts.find((item) => item.status === 'FINALIZED' && isDetailQuotationContent(item.content)) ??
+        access.lead.quotationDrafts.find((item) => isDetailQuotationContent(item.content)) ??
+        nonVersionDrafts.find((item) => item.status === 'FINALIZED') ??
+        access.lead.quotationDrafts[0] ??
+        null
+    const hasQuotation = Boolean(selectedDraft)
 
     const selectedOpt = selectedDraft
       ? quotationOptions.find((o) => o.id === selectedDraft.id) ?? null
@@ -195,6 +201,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         agreement,
         quotation,
         totals,
+        hasQuotation,
         quotationSummary,
         quotationOptions,
         selectedQuotationDraftId: selectedDraft?.id ?? null,
@@ -220,6 +227,16 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const { leadId } = await params
     const access = await authorizedLead(leadId)
     if ('response' in access) return access.response
+    const latestLog = access.lead.agreementValueLogs[0] ?? null
+    const isExplicitManual = Boolean(
+      !latestLog?.quotationDraftId && latestLog?.versionTitle?.startsWith('MANUAL:'),
+    )
+    if (isExplicitManual || access.lead.quotationDrafts.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'A quotation is required before saving an Agreement Paper.' },
+        { status: 400 },
+      )
+    }
     const payload = await request.json()
     const content = parseAgreementContent(payload?.agreement)
     if (!content) return NextResponse.json({ success: false, error: 'Agreement content is invalid' }, { status: 400 })

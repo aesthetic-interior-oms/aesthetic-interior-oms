@@ -213,18 +213,61 @@ export async function PATCH(
         updatedDraftContent = updatedShort as unknown as Prisma.InputJsonValue
       }
     } else {
-      // Manual agreement value without a quotation draft
+      // Manual agreement value + honored amount without a quotation draft
+      const rawBase = Number(body?.baseValue)
+      const hasBase = Number.isFinite(rawBase) && rawBase >= 0
       const rawSettled = Number(body?.settledValue)
-      if (!Number.isFinite(rawSettled) || rawSettled < 0) {
-        return NextResponse.json(
-          { success: false, error: 'Please enter a valid agreement value (0 or greater).' },
-          { status: 400 },
-        )
+
+      if (mode === 'DISCOUNT' && hasBase) {
+        const baseVal = Math.round(rawBase)
+        if (discountType === 'PERCENTAGE') {
+          const pct = Number(body?.discountValue)
+          if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+            return NextResponse.json(
+              { success: false, error: 'Discount percentage must be between 0% and 100%.' },
+              { status: 400 },
+            )
+          }
+          finalDiscountPercent = Number(pct.toFixed(2))
+          finalDiscountAmount = Math.min(baseVal, Math.max(0, Math.round((baseVal * finalDiscountPercent) / 100)))
+        } else {
+          const amt = Number(body?.discountValue)
+          if (!Number.isFinite(amt) || amt < 0 || amt > baseVal) {
+            return NextResponse.json(
+              { success: false, error: `Honored amount must be between 0 and ৳ ${baseVal.toLocaleString()}.` },
+              { status: 400 },
+            )
+          }
+          finalDiscountAmount = Math.round(amt)
+          finalDiscountPercent = baseVal > 0 ? Number(((finalDiscountAmount / baseVal) * 100).toFixed(2)) : 0
+        }
+        originalQuotationTotal = baseVal
+        finalSettledValue = Math.max(0, baseVal - finalDiscountAmount)
+      } else {
+        if (!Number.isFinite(rawSettled) || rawSettled < 0) {
+          return NextResponse.json(
+            { success: false, error: 'Please enter a valid agreement value (0 or greater).' },
+            { status: 400 },
+          )
+        }
+        finalSettledValue = Math.round(rawSettled)
+        if (hasBase && Math.round(rawBase) >= finalSettledValue) {
+          originalQuotationTotal = Math.round(rawBase)
+          finalDiscountAmount = Math.max(0, originalQuotationTotal - finalSettledValue)
+          finalDiscountPercent =
+            originalQuotationTotal > 0
+              ? Number(((finalDiscountAmount / originalQuotationTotal) * 100).toFixed(2))
+              : 0
+        } else {
+          const rawHonored = Number(body?.discountValue)
+          finalDiscountAmount = Number.isFinite(rawHonored) && rawHonored > 0 ? Math.round(rawHonored) : 0
+          originalQuotationTotal = finalSettledValue + finalDiscountAmount
+          finalDiscountPercent =
+            originalQuotationTotal > 0
+              ? Number(((finalDiscountAmount / originalQuotationTotal) * 100).toFixed(2))
+              : 0
+        }
       }
-      finalSettledValue = Math.round(rawSettled)
-      originalQuotationTotal = 0
-      finalDiscountAmount = 0
-      finalDiscountPercent = 0
     }
 
     const previousSettled = lead.agreementValue ?? targetDraft?.grandTotal ?? originalQuotationTotal
@@ -235,7 +278,7 @@ export async function PATCH(
       note ||
       (targetDraft
         ? `Quotation linked & Honored / Discount updated to ৳ ${finalDiscountAmount.toLocaleString()} (${finalDiscountPercent}%). Agreement value settled at ৳ ${finalSettledValue.toLocaleString()}.`
-        : `Agreement value set manually to ৳ ${finalSettledValue.toLocaleString()}.`)
+        : `Manual agreement value set to ৳ ${originalQuotationTotal.toLocaleString()} with Honored Amount ৳ ${finalDiscountAmount.toLocaleString()}. Settled: ৳ ${finalSettledValue.toLocaleString()}.`)
 
     await prisma.$transaction(async (tx) => {
       if (targetDraft) {
@@ -258,7 +301,7 @@ export async function PATCH(
         },
       })
 
-      if (lead.agreementDocument && typeof lead.agreementDocument.content === 'object' && lead.agreementDocument.content !== null) {
+      if (targetDraft && lead.agreementDocument && typeof lead.agreementDocument.content === 'object' && lead.agreementDocument.content !== null) {
         const existingDoc = lead.agreementDocument.content as Record<string, unknown>
         const existingSchedule = Array.isArray(existingDoc.paymentSchedule)
           ? (existingDoc.paymentSchedule as AgreementPaymentStage[])
@@ -282,6 +325,7 @@ export async function PATCH(
         data: {
           leadId,
           quotationDraftId: targetDraft?.id ?? null,
+          versionTitle: targetDraft ? null : `MANUAL:${originalQuotationTotal}:${finalDiscountAmount}`,
           amount: deltaAmount,
           note: logNote,
           createdById: auth.actorUserId,

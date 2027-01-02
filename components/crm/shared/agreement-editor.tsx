@@ -29,6 +29,7 @@ type AgreementData = {
   agreement: AgreementContent
   quotation: QuotationDraftContent | null
   totals: QuotationTotals | null
+  hasQuotation?: boolean
   quotationSummary?: {
     draftId: string | null
     type: 'DETAIL' | 'SHORT' | 'NONE'
@@ -234,10 +235,16 @@ export function AgreementEditor({ leadId, basePath = '/crm/admin/agreement-leads
             {downloadingMep ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Compass className="mr-2 h-4 w-4 text-blue-600" />}
             MEP Cover (A3)
           </Button>
-          <Button variant="outline" onClick={() => void download()} disabled={downloading}>{downloading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}Download PDF</Button>
-          <Button onClick={() => void save()} disabled={saving || !dirty}>{saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Save agreement</Button>
+          <Button variant="outline" onClick={() => void download()} disabled={downloading || data.hasQuotation === false}>{downloading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}Download PDF</Button>
+          <Button onClick={() => void save()} disabled={saving || !dirty || data.hasQuotation === false}>{saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Save agreement</Button>
         </div>
       </div>
+
+      {data.hasQuotation === false && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50/80 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          No quotation is connected to this lead. Agreement Paper &amp; Agreement PDF are disabled until a quotation is attached or selected on Agreement Leads.
+        </div>
+      )}
 
       <Card><CardHeader><CardTitle>Client and work order</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-3">
         <TextField label="Client name" value={agreement.ownerName} onChange={(value) => setField('ownerName', value)} />

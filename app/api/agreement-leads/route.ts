@@ -132,10 +132,9 @@ export async function GET(request: NextRequest) {
           },
         },
         agreementValueLogs: {
-          where: { quotationDraftId: { not: null } },
           orderBy: { createdAt: 'desc' },
           take: 1,
-          select: { quotationDraftId: true },
+          select: { quotationDraftId: true, versionTitle: true },
         },
         assignments: {
           where: {
@@ -231,17 +230,26 @@ export async function GET(request: NextRequest) {
         }
       })
 
-      const loggedDraftId = lead.agreementValueLogs[0]?.quotationDraftId ?? null
+      const latestValueLog = lead.agreementValueLogs[0] ?? null
+      const isExplicitManual = Boolean(
+        !latestValueLog?.quotationDraftId && latestValueLog?.versionTitle?.startsWith('MANUAL:'),
+      )
+      const manualParts = isExplicitManual ? latestValueLog!.versionTitle!.split(':') : []
+      const manualBase = isExplicitManual ? Math.max(0, Number(manualParts[1]) || 0) : 0
+      const manualHonored = isExplicitManual ? Math.max(0, Number(manualParts[2]) || 0) : 0
+
+      const loggedDraftId = latestValueLog?.quotationDraftId ?? null
       const nonVersionDrafts = lead.quotationDrafts.filter((draft) => !draft.draftKey.includes('version:'))
-      const selectedDraft =
-        (loggedDraftId ? lead.quotationDrafts.find((draft) => draft.id === loggedDraftId) : null) ||
-        nonVersionDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
-        nonVersionDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
-        lead.quotationDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
-        lead.quotationDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
-        nonVersionDrafts.find((draft) => draft.status === 'FINALIZED') ||
-        lead.quotationDrafts[0] ||
-        null
+      const selectedDraft = isExplicitManual
+        ? null
+        : (loggedDraftId ? lead.quotationDrafts.find((draft) => draft.id === loggedDraftId) : null) ||
+          nonVersionDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
+          nonVersionDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
+          lead.quotationDrafts.find((draft) => draft.status === 'FINALIZED' && isDetailQuotationContent(draft.content)) ||
+          lead.quotationDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
+          nonVersionDrafts.find((draft) => draft.status === 'FINALIZED') ||
+          lead.quotationDrafts[0] ||
+          null
 
       const selectedOption = selectedDraft
         ? quotationOptions.find((opt) => opt.id === selectedDraft.id) ?? null
@@ -253,9 +261,10 @@ export async function GET(request: NextRequest) {
         nonVersionDrafts.find((draft) => isDetailQuotationContent(draft.content)) ||
         null
 
+      const hasQuotation = Boolean(selectedDraft)
       const slotIndex = selectedOption?.slotIndex ?? 1
-      const originalQuotationTotal = selectedOption?.subtotal ?? 0
-      const discountApplied = selectedOption?.discountAmount ?? 0
+      const originalQuotationTotal = hasQuotation ? (selectedOption?.subtotal ?? 0) : manualBase
+      const discountApplied = hasQuotation ? (selectedOption?.discountAmount ?? 0) : manualHonored
 
       const settledAgreementValue =
         lead.agreementValue ??
@@ -272,6 +281,7 @@ export async function GET(request: NextRequest) {
         agreementType: lead.agreementType,
         accountStatus: lead.accountStatus,
         slotIndex,
+        hasQuotation,
         selectedQuotationDraftId: selectedDraft?.id ?? null,
         quotationOptions,
         originalQuotationTotal,
