@@ -1174,6 +1174,11 @@ export function AgreementLeadsBoard({
           totals={data.totals}
           clientName={lead.name}
           agreementValue={lead.settledAgreementValue}
+          quotationSummary={{
+            subtotal: lead.originalQuotationTotal > 0 ? lead.originalQuotationTotal : (lead.settledAgreementValue ?? data.totals?.grandTotal ?? 0),
+            discountAmount: lead.discountApplied ?? 0,
+            grandTotal: lead.settledAgreementValue ?? data.totals?.grandTotal ?? 0,
+          }}
         />,
         `Agreement_${safeName}_${data.agreement.agreementDate}.pdf`,
       )

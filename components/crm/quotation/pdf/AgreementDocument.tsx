@@ -1040,20 +1040,30 @@ export function AgreementDocumentPdf({
   totals,
   clientName,
   agreementValue,
+  quotationSummary,
 }: {
   agreement: AgreementContent
   quotation: QuotationDraftContent | null
   totals: QuotationTotals | null
   clientName: string
   agreementValue: number | null
+  quotationSummary?: {
+    subtotal: number
+    discountAmount: number
+    grandTotal: number
+  } | null
 }) {
   const rows = quotation ? buildDetailFloorSummaries(quotation) : []
-  const finalValue = Number(agreement.agreementValue) || agreementValue || totals?.grandTotal || 0
-  const subtotalValue = totals?.subtotal ?? finalValue
+  const finalValue =
+    Number(agreement.agreementValue) ||
+    agreementValue ||
+    quotationSummary?.grandTotal ||
+    totals?.grandTotal ||
+    0
+  const subtotalValue = quotationSummary?.subtotal ?? totals?.subtotal ?? finalValue
+  const rawDiscount = quotationSummary?.discountAmount ?? totals?.discountAmount ?? 0
   const discountAmount =
-    totals?.discountAmount && totals.discountAmount > 0
-      ? totals.discountAmount
-      : Math.max(0, subtotalValue - finalValue)
+    rawDiscount > 0 ? rawDiscount : Math.max(0, subtotalValue - finalValue)
 
   const paymentPercentTotal = agreement.paymentSchedule.reduce(
     (sum, item) => sum + (Number.parseFloat(item.percentage.replace('%', '')) || 0),

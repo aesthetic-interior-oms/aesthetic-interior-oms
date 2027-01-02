@@ -195,6 +195,17 @@ export async function processAgreementAndDiscountSync({
         },
       })
     }
+
+    await tx.agreementValueLog.create({
+      data: {
+        leadId,
+        quotationDraftId: targetDraft.id,
+        versionTitle: versionTitle || null,
+        amount: 0,
+        note: `Quotation linked at agreement (${versionTitle || targetDraft.draftKey}). Settled value: ৳ ${(settledAgreementValue ?? targetDraft.grandTotal ?? 0).toLocaleString()}.`,
+        createdById: actorUserId,
+      },
+    })
   }
 
   return {

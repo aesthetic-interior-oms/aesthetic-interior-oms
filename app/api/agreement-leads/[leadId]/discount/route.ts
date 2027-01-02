@@ -5,6 +5,7 @@ import { requireDatabaseRoles } from '@/lib/authz'
 import { calculateQuotationTotals, normalizeQuotationContent } from '@/lib/quotation-calculations'
 import { isDetailQuotationContent, isShortQuotationContent } from '@/lib/quotation-document'
 import { buildShortQuotationSummary, normalizeShortQuotationContent } from '@/lib/short-quotation-calculations'
+import { recalculatePaymentScheduleAmounts, type AgreementPaymentStage } from '@/lib/agreement-template'
 import type { QuotationDraftContent } from '@/lib/quotation-types'
 import type { ShortQuotationContent } from '@/lib/short-quotation-types'
 
@@ -259,12 +260,18 @@ export async function PATCH(
 
       if (lead.agreementDocument && typeof lead.agreementDocument.content === 'object' && lead.agreementDocument.content !== null) {
         const existingDoc = lead.agreementDocument.content as Record<string, unknown>
+        const existingSchedule = Array.isArray(existingDoc.paymentSchedule)
+          ? (existingDoc.paymentSchedule as AgreementPaymentStage[])
+          : null
         await tx.agreementDocument.update({
           where: { leadId },
           data: {
             content: {
               ...existingDoc,
               agreementValue: String(finalSettledValue),
+              ...(existingSchedule
+                ? { paymentSchedule: recalculatePaymentScheduleAmounts(existingSchedule, finalSettledValue) }
+                : {}),
             } as Prisma.InputJsonValue,
             updatedById: auth.actorUserId,
           },

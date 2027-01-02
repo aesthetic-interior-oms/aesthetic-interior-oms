@@ -2,21 +2,47 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, Compass, Download, Loader2, Plus, Save, Trash2 } from 'lucide-react'
+import { ArrowLeft, Calculator, Compass, Download, Loader2, Lock, Plus, Save, Trash2 } from 'lucide-react'
 import { toast } from '@/components/ui/sonner'
 import { CrmPageHeader } from '@/components/crm/shared/page-header'
 import { AgreementDocumentPdf } from '@/components/crm/quotation/pdf/AgreementDocument'
 import { MepCoverDocument } from '@/components/crm/quotation/pdf/MepCoverDocument'
 import { downloadPdfFromDocument } from '@/components/crm/quotation/pdf/pdf-download'
-import type { AgreementClauseGroup, AgreementContent } from '@/lib/agreement-template'
+import { recalculatePaymentScheduleAmounts, type AgreementClauseGroup, type AgreementContent } from '@/lib/agreement-template'
 import type { QuotationDraftContent, QuotationTotals } from '@/lib/quotation-types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+
+type QuotationOption = {
+  id: string
+  draftKey: string
+  quotationType: 'DETAIL' | 'SHORT'
+  label: string
+  status: string
+  subtotal: number
+  discountAmount: number
+  grandTotal: number
+  slotIndex: number
+}
 
 type AgreementData = {
   agreement: AgreementContent
   quotation: QuotationDraftContent | null
   totals: QuotationTotals | null
+  quotationSummary?: {
+    draftId: string | null
+    type: 'DETAIL' | 'SHORT' | 'NONE'
+    title: string
+    subtotal: number
+    discountAmount: number
+    grandTotal: number
+  } | null
+  quotationOptions?: QuotationOption[]
+  selectedQuotationDraftId?: string | null
+  financialAccess?: {
+    canEdit: boolean
+    lockReason: string | null
+  }
   client: { id: string; name: string; phone: string | null; email: string | null; location: string | null }
   updatedAt: string | null
 }
@@ -40,6 +66,19 @@ export function AgreementEditor({ leadId, basePath = '/crm/admin/agreement-leads
   const [downloading, setDownloading] = useState(false)
   const [downloadingMep, setDownloadingMep] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [selectedDraftId, setSelectedDraftId] = useState<string>('NONE')
+  const [honoredInput, setHonoredInput] = useState<string>('0')
+  const [syncingValue, setSyncingValue] = useState(false)
+
+  const loadAgreement = async () => {
+    const response = await fetch(`/api/agreement-leads/${leadId}`, { cache: 'no-store' })
+    const payload = await response.json()
+    if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not load agreement')
+    const loaded = payload.data as AgreementData
+    setData(loaded)
+    setSelectedDraftId(loaded.selectedQuotationDraftId || 'NONE')
+    setHonoredInput(String(loaded.quotationSummary?.discountAmount ?? loaded.totals?.discountAmount ?? 0))
+  }
 
   useEffect(() => {
     let active = true
@@ -47,7 +86,12 @@ export function AgreementEditor({ leadId, basePath = '/crm/admin/agreement-leads
       .then(async (response) => {
         const payload = await response.json()
         if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not load agreement')
-        if (active) setData(payload.data as AgreementData)
+        if (active) {
+          const loaded = payload.data as AgreementData
+          setData(loaded)
+          setSelectedDraftId(loaded.selectedQuotationDraftId || 'NONE')
+          setHonoredInput(String(loaded.quotationSummary?.discountAmount ?? loaded.totals?.discountAmount ?? 0))
+        }
       })
       .catch((error) => toast.error(error instanceof Error ? error.message : 'Could not load agreement'))
       .finally(() => { if (active) setLoading(false) })
@@ -75,13 +119,64 @@ export function AgreementEditor({ leadId, basePath = '/crm/admin/agreement-leads
     } finally { setSaving(false) }
   }
 
+  const syncFinancials = async () => {
+    if (!data) return
+    setSyncingValue(true)
+    try {
+      const hasQuotation = selectedDraftId !== 'NONE'
+      const settledNum = Number(data.agreement.agreementValue) || 0
+      const honoredNum = Number(honoredInput) || 0
+      const res = await fetch(`/api/agreement-leads/${leadId}/discount`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          hasQuotation
+            ? {
+                selectedDraftId,
+                mode: 'DISCOUNT',
+                discountType: 'FIXED',
+                discountValue: Math.max(0, honoredNum),
+              }
+            : {
+                selectedDraftId: 'NONE',
+                mode: 'SETTLED',
+                settledValue: Math.max(0, settledNum),
+              },
+        ),
+      })
+      const json = await res.json()
+      if (!res.ok || !json?.success) throw new Error(json?.error || 'Could not sync agreement value')
+      await loadAgreement()
+      setDirty(false)
+      toast.success('Quotation, honored amount & payment schedule synced')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not sync agreement value')
+    } finally {
+      setSyncingValue(false)
+    }
+  }
+
   const download = async () => {
     if (!data) return
     setDownloading(true)
     try {
       const safeName = data.agreement.ownerName.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || 'Client'
+      const settledVal = Number(data.agreement.agreementValue) || data.quotationSummary?.grandTotal || data.totals?.grandTotal || 0
+      const subtotalVal = data.quotationSummary?.subtotal ?? data.totals?.subtotal ?? settledVal
+      const honoredVal = Number(honoredInput) || data.quotationSummary?.discountAmount || data.totals?.discountAmount || 0
       await downloadPdfFromDocument(
-        <AgreementDocumentPdf agreement={data.agreement} quotation={data.quotation} totals={data.totals} clientName={data.agreement.ownerName} agreementValue={data.totals?.grandTotal ?? null} />,
+        <AgreementDocumentPdf
+          agreement={data.agreement}
+          quotation={data.quotation}
+          totals={data.totals}
+          clientName={data.agreement.ownerName}
+          agreementValue={settledVal}
+          quotationSummary={{
+            subtotal: subtotalVal,
+            discountAmount: honoredVal,
+            grandTotal: settledVal,
+          }}
+        />,
         `Agreement_${safeName}_${data.agreement.agreementDate}.pdf`,
       )
       toast.success('Agreement PDF downloaded')
@@ -164,7 +259,159 @@ export function AgreementEditor({ leadId, basePath = '/crm/admin/agreement-leads
       <Card><CardHeader><CardTitle>Agreement letter</CardTitle></CardHeader><CardContent className="space-y-4"><TextAreaField label="Formal work order introduction" rows={9} value={agreement.letterBody} onChange={(value) => setField('letterBody', value)} /><p className="text-xs text-muted-foreground">The exported document opens with the work order letter and party details.</p></CardContent></Card>
 
       <Card><CardHeader><CardTitle>Quotation and payment schedule</CardTitle></CardHeader><CardContent className="space-y-4">
-        <div className="rounded-md bg-muted/50 p-3 text-sm">Detail quotation: {data.quotation ? `${data.quotation.lineItems.filter((item) => item.included !== false).length} included lines · ৳ ${Math.round(data.totals?.grandTotal || 0).toLocaleString('en-IN')}` : 'No saved detail quotation found'}</div>
+        <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-foreground">Quotation, Honored Amount & Settled Value</span>
+            {data.financialAccess?.lockReason ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                <Lock className="h-3.5 w-3.5" />
+                {data.financialAccess.lockReason}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-4">
+            <label className="grid gap-1.5 text-xs font-medium text-foreground">
+              Selected Quotation
+              <select
+                className={fieldClass}
+                disabled={data.financialAccess?.canEdit === false || syncingValue}
+                value={selectedDraftId}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setSelectedDraftId(val)
+                  if (val === 'NONE') {
+                    setHonoredInput('0')
+                    return
+                  }
+                  const opt = (data.quotationOptions ?? []).find((o) => o.id === val)
+                  if (opt) {
+                    setHonoredInput(String(opt.discountAmount))
+                    update((current) => ({
+                      ...current,
+                      agreement: {
+                        ...current.agreement,
+                        agreementValue: String(opt.grandTotal),
+                        paymentSchedule: recalculatePaymentScheduleAmounts(current.agreement.paymentSchedule, opt.grandTotal),
+                      },
+                    }))
+                  }
+                }}
+              >
+                {(data.quotationOptions ?? []).map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} — ৳ {opt.subtotal.toLocaleString('en-IN')}
+                  </option>
+                ))}
+                <option value="NONE">No Quotation (Manual Value)</option>
+              </select>
+            </label>
+
+            <div className="grid gap-1.5 text-xs font-medium text-foreground">
+              Quotation Total (৳)
+              <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-semibold tabular-nums">
+                {(() => {
+                  const opt = (data.quotationOptions ?? []).find((o) => o.id === selectedDraftId)
+                  return `৳ ${(opt ? opt.subtotal : Number(agreement.agreementValue) || 0).toLocaleString('en-IN')}`
+                })()}
+              </div>
+            </div>
+
+            <label className="grid gap-1.5 text-xs font-medium text-foreground">
+              Honored Amount (৳)
+              <input
+                type="number"
+                min={0}
+                className={fieldClass}
+                disabled={data.financialAccess?.canEdit === false || selectedDraftId === 'NONE' || syncingValue}
+                value={honoredInput}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setHonoredInput(val)
+                  const opt = (data.quotationOptions ?? []).find((o) => o.id === selectedDraftId)
+                  if (opt) {
+                    const honored = Math.max(0, Math.min(opt.subtotal, Math.round(Number(val) || 0)))
+                    const settled = Math.max(0, opt.subtotal - honored)
+                    update((current) => ({
+                      ...current,
+                      agreement: {
+                        ...current.agreement,
+                        agreementValue: String(settled),
+                        paymentSchedule: recalculatePaymentScheduleAmounts(current.agreement.paymentSchedule, settled),
+                      },
+                    }))
+                  }
+                }}
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-xs font-medium text-foreground">
+              Settled Agreement Value (৳)
+              <input
+                type="number"
+                min={0}
+                className={fieldClass}
+                disabled={data.financialAccess?.canEdit === false || syncingValue}
+                value={agreement.agreementValue}
+                onChange={(e) => {
+                  const val = e.target.value
+                  const num = Math.max(0, Math.round(Number(val) || 0))
+                  const opt = (data.quotationOptions ?? []).find((o) => o.id === selectedDraftId)
+                  if (opt) {
+                    const clamped = Math.min(opt.subtotal, num)
+                    setHonoredInput(String(Math.max(0, opt.subtotal - clamped)))
+                  }
+                  update((current) => ({
+                    ...current,
+                    agreement: {
+                      ...current.agreement,
+                      agreementValue: val,
+                      paymentSchedule: recalculatePaymentScheduleAmounts(current.agreement.paymentSchedule, num),
+                    },
+                  }))
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-muted-foreground">
+              {data.quotation ? `Detail quotation: ${data.quotation.lineItems.filter((item) => item.included !== false).length} included lines` : 'Using selected quotation / manual value'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const val = Number(agreement.agreementValue) || 0
+                  update((current) => ({
+                    ...current,
+                    agreement: {
+                      ...current.agreement,
+                      paymentSchedule: recalculatePaymentScheduleAmounts(current.agreement.paymentSchedule, val),
+                    },
+                  }))
+                  toast.success('Payment schedule amounts recalculated from percentages')
+                }}
+              >
+                <Calculator className="mr-1.5 h-3.5 w-3.5" />
+                Recalculate Schedule
+              </Button>
+              {data.financialAccess?.canEdit !== false && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={syncingValue}
+                  onClick={() => void syncFinancials()}
+                >
+                  {syncingValue ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+                  Sync Quotation & Value
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
         <div className="space-y-3">{agreement.paymentSchedule.map((item, index) => <div key={index} className="grid gap-3 rounded-md border p-3 md:grid-cols-[1fr_130px_170px]">
           <TextField label={`Stage ${index + 1}`} value={item.stage} onChange={(value) => update((current) => ({ ...current, agreement: { ...current.agreement, paymentSchedule: current.agreement.paymentSchedule.map((row, i) => i === index ? { ...row, stage: value } : row) } }))} />
           <TextField label="Percentage" value={item.percentage} onChange={(value) => update((current) => ({ ...current, agreement: { ...current.agreement, paymentSchedule: current.agreement.paymentSchedule.map((row, i) => i === index ? { ...row, percentage: value } : row) } }))} />

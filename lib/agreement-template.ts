@@ -1,6 +1,21 @@
 import type { QuotationDraftContent } from '@/lib/quotation-types'
 
 export type AgreementPaymentStage = { stage: string; percentage: string; amount: string }
+
+export function recalculatePaymentScheduleAmounts(
+  schedule: AgreementPaymentStage[],
+  totalValue: number,
+): AgreementPaymentStage[] {
+  const safeTotal = Number.isFinite(totalValue) && totalValue > 0 ? totalValue : 0
+  return schedule.map((row) => {
+    const pct = Number.parseFloat(String(row.percentage || '').replace(/%/g, '').trim())
+    if (!Number.isFinite(pct) || pct < 0) return row
+    return {
+      ...row,
+      amount: String(Math.round((safeTotal * pct) / 100)),
+    }
+  })
+}
 export type AgreementClauseGroup = { title: string; clauses: string[] }
 export type AgreementContent = {
   workOrderId: string
