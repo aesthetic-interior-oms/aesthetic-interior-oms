@@ -1050,7 +1050,10 @@ export function AgreementDocumentPdf({
   const rows = quotation ? buildDetailFloorSummaries(quotation) : []
   const finalValue = Number(agreement.agreementValue) || agreementValue || totals?.grandTotal || 0
   const subtotalValue = totals?.subtotal ?? finalValue
-  const discountAmount = totals?.discountAmount ?? 0
+  const discountAmount =
+    totals?.discountAmount && totals.discountAmount > 0
+      ? totals.discountAmount
+      : Math.max(0, subtotalValue - finalValue)
 
   const paymentPercentTotal = agreement.paymentSchedule.reduce(
     (sum, item) => sum + (Number.parseFloat(item.percentage.replace('%', '')) || 0),
@@ -1510,7 +1513,7 @@ export function AgreementDocumentPdf({
           {discountAmount > 0 ? (
             <View style={styles.tRow}>
               <Text style={[styles.tdCol, { width: '8%' }]} />
-              <Text style={[styles.tdCol, { width: '64%', fontWeight: 'bold', color: GOLD }]}>Honor / Discount</Text>
+              <Text style={[styles.tdCol, { width: '64%', fontWeight: 'bold', color: GOLD }]}>Honored Amount</Text>
               <Text style={[styles.tdCol, { width: '28%', textAlign: 'right', fontWeight: 'bold', color: GOLD }]}>
                 - {formatDetailAmount(discountAmount)}
               </Text>

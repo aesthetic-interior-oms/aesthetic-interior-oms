@@ -23,7 +23,9 @@ import {
   GitBranch,
   HardHat,
   Loader2,
+  Lock,
   MapPin,
+  Pencil,
   Phone,
   Plus,
   Receipt,
@@ -751,6 +753,8 @@ export function AgreementLeadsBoard({
   const [canAssignBoq, setCanAssignBoq] = useState(false)
   const [canRequestSiteWork, setCanRequestSiteWork] = useState(false)
   const [canToggleSiteWork, setCanToggleSiteWork] = useState(false)
+  const [isAdminUser, setIsAdminUser] = useState(false)
+  const [isSrCrmUser, setIsSrCrmUser] = useState(false)
   const [togglingSiteWorkLeadId, setTogglingSiteWorkLeadId] = useState<string | null>(null)
   const [updatingAgreementTypeLeadId, setUpdatingAgreementTypeLeadId] = useState<string | null>(null)
   const [viewingRevisionsLead, setViewingRevisionsLead] = useState<AgreementLead | null>(null)
@@ -770,6 +774,15 @@ export function AgreementLeadsBoard({
 
   // Rejection Reason Modal State
   const [viewingRejectionLead, setViewingRejectionLead] = useState<AgreementLead | null>(null)
+
+  // Discount / Settled Value Dialog State
+  const [discountLead, setDiscountLead] = useState<AgreementLead | null>(null)
+  const [discountEditSource, setDiscountEditSource] = useState<'DISCOUNT' | 'SETTLED'>('DISCOUNT')
+  const [discountType, setDiscountType] = useState<'FIXED' | 'PERCENTAGE'>('FIXED')
+  const [discountInput, setDiscountInput] = useState('')
+  const [settledInput, setSettledInput] = useState('')
+  const [discountNote, setDiscountNote] = useState('')
+  const [savingDiscount, setSavingDiscount] = useState(false)
 
   const editingLead = useMemo(() => leads.find((l) => l.id === editingLeadId) ?? null, [leads, editingLeadId])
 
@@ -841,6 +854,8 @@ export function AgreementLeadsBoard({
           editorBasePath?.includes('/crm/pc') || pathname?.includes('/crm/pc'),
         )
         if (active) {
+          setIsAdminUser(isAdmin)
+          setIsSrCrmUser(isSrCrm)
           setCanAssignBoq(isAdmin || isSrCrm || isBoqLeader || isPc)
           setCanRequestSiteWork((isAdmin || isSrCrm) && !isPcPath)
           setCanToggleSiteWork(isAdmin || isPc)
@@ -848,6 +863,8 @@ export function AgreementLeadsBoard({
       })
       .catch(() => {
         if (active) {
+          setIsAdminUser(false)
+          setIsSrCrmUser(false)
           setCanAssignBoq(false)
           setCanRequestSiteWork(false)
           setCanToggleSiteWork(false)
@@ -1502,7 +1519,47 @@ export function AgreementLeadsBoard({
 
                         {/* 4. Discount */}
                         <TableCell className="text-right align-top py-3.5 font-medium tabular-nums text-amber-700 dark:text-amber-400">
-                          {lead.discountApplied > 0 ? `- ${formatMoney(lead.discountApplied)}` : '—'}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <span>{lead.discountApplied > 0 ? `- ${formatMoney(lead.discountApplied)}` : '—'}</span>
+                            {(isAdminUser || isSrCrmUser) && lead.detailQuotationAvailable && (() => {
+                              const srLockReason =
+                                !isAdminUser &&
+                                (lead.accountStatus === 'PARTIAL_PAID' ||
+                                  lead.accountStatus === 'FULL_PAID' ||
+                                  lead.stage !== 'CONVERSION')
+                                  ? lead.accountStatus === 'PARTIAL_PAID' || lead.accountStatus === 'FULL_PAID'
+                                    ? 'Locked after payment started (Admin only)'
+                                    : 'Locked in Production (Admin only)'
+                                  : null
+                              if (srLockReason) {
+                                return (
+                                  <span title={srLockReason} className="text-muted-foreground/70 cursor-not-allowed">
+                                    <Lock className="h-3.5 w-3.5" />
+                                  </span>
+                                )
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  title="Manage Discount / Settled Value"
+                                  onClick={() => {
+                                    const orig = lead.originalQuotationTotal || 0
+                                    const currentDiscount = lead.discountApplied || 0
+                                    const currentSettled = lead.settledAgreementValue ?? Math.max(0, orig - currentDiscount)
+                                    setDiscountLead(lead)
+                                    setDiscountEditSource('DISCOUNT')
+                                    setDiscountType('FIXED')
+                                    setDiscountInput(String(currentDiscount))
+                                    setSettledInput(String(currentSettled))
+                                    setDiscountNote('')
+                                  }}
+                                  className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              )
+                            })()}
+                          </div>
                         </TableCell>
 
                         {/* 5. Settled */}
@@ -2192,6 +2249,235 @@ export function AgreementLeadsBoard({
               Re-request Site Work
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Discount / Honored Amount Dialog */}
+      <Dialog
+        open={Boolean(discountLead)}
+        onOpenChange={(open) => {
+          if (!open && !savingDiscount) setDiscountLead(null)
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <CircleDollarSign className="h-5 w-5 text-amber-600" />
+              Manage Honored Amount / Discount
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Adjust the honored discount or settled agreement value for <strong>{discountLead?.name}</strong>. Shown as <strong>Honored Amount</strong> in the Agreement PDF.
+            </DialogDescription>
+          </DialogHeader>
+
+          {discountLead && (() => {
+            const origTotal = discountLead.originalQuotationTotal || 0
+            const parsedDiscount = Number(discountInput)
+            const parsedSettled = Number(settledInput)
+            const isDiscountInvalid =
+              discountEditSource === 'DISCOUNT' &&
+              (!Number.isFinite(parsedDiscount) ||
+                parsedDiscount < 0 ||
+                (discountType === 'PERCENTAGE' ? parsedDiscount > 100 : parsedDiscount > origTotal))
+            const isSettledInvalid =
+              discountEditSource === 'SETTLED' &&
+              (!Number.isFinite(parsedSettled) || parsedSettled < 0 || parsedSettled > origTotal)
+            const hasError = isDiscountInvalid || isSettledInvalid
+
+            return (
+              <div className="space-y-4 py-2">
+                <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-2 text-xs">
+                  <span className="text-muted-foreground font-medium">Original Quotation Total</span>
+                  <span className="font-bold tabular-nums">{formatMoney(origTotal)}</span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-foreground">
+                      Honored Amount / Discount
+                    </label>
+                    <div className="inline-flex rounded-md border bg-muted/40 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (discountType === 'FIXED') return
+                          const pct = Number(discountInput) || 0
+                          const amt = Math.min(origTotal, Math.max(0, Math.round((origTotal * pct) / 100)))
+                          setDiscountType('FIXED')
+                          setDiscountEditSource('DISCOUNT')
+                          setDiscountInput(String(amt))
+                          setSettledInput(String(Math.max(0, origTotal - amt)))
+                        }}
+                        className={`px-2 py-0.5 rounded font-medium transition-colors ${
+                          discountType === 'FIXED'
+                            ? 'bg-background text-foreground shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        ৳ Fixed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (discountType === 'PERCENTAGE') return
+                          const amt = Number(discountInput) || 0
+                          const pct = origTotal > 0 ? Number(((amt / origTotal) * 100).toFixed(2)) : 0
+                          setDiscountType('PERCENTAGE')
+                          setDiscountEditSource('DISCOUNT')
+                          setDiscountInput(String(pct))
+                        }}
+                        className={`px-2 py-0.5 rounded font-medium transition-colors ${
+                          discountType === 'PERCENTAGE'
+                            ? 'bg-background text-foreground shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        % Percent
+                      </button>
+                    </div>
+                  </div>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={discountType === 'PERCENTAGE' ? 100 : origTotal}
+                    step={discountType === 'PERCENTAGE' ? '0.01' : '1'}
+                    value={discountInput}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setDiscountEditSource('DISCOUNT')
+                      setDiscountInput(val)
+                      const num = Number(val)
+                      if (Number.isFinite(num) && num >= 0) {
+                        const amt =
+                          discountType === 'PERCENTAGE'
+                            ? Math.round((origTotal * Math.min(100, num)) / 100)
+                            : Math.round(Math.min(origTotal, num))
+                        setSettledInput(String(Math.max(0, origTotal - amt)))
+                      }
+                    }}
+                    placeholder={discountType === 'PERCENTAGE' ? 'e.g. 5' : 'e.g. 50000'}
+                    className="h-9 text-sm tabular-nums"
+                  />
+                  {isDiscountInvalid && (
+                    <p className="text-[11px] text-red-600">
+                      {discountType === 'PERCENTAGE'
+                        ? 'Percentage must be between 0% and 100%.'
+                        : `Discount must be between 0 and ${formatMoney(origTotal)}.`}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground block">
+                    Settled Agreement Value (৳)
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={origTotal}
+                    step="1"
+                    value={settledInput}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setDiscountEditSource('SETTLED')
+                      setSettledInput(val)
+                      const num = Number(val)
+                      if (Number.isFinite(num) && num >= 0 && num <= origTotal) {
+                        const amt = Math.max(0, Math.round(origTotal - num))
+                        if (discountType === 'PERCENTAGE') {
+                          setDiscountInput(origTotal > 0 ? String(Number(((amt / origTotal) * 100).toFixed(2))) : '0')
+                        } else {
+                          setDiscountInput(String(amt))
+                        }
+                      }
+                    }}
+                    placeholder="e.g. 950000"
+                    className="h-9 text-sm font-semibold tabular-nums"
+                  />
+                  {isSettledInvalid && (
+                    <p className="text-[11px] text-red-600">
+                      Settled value must be between 0 and {formatMoney(origTotal)}.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground block">
+                    Note (optional, logged to Agreement Value Log)
+                  </label>
+                  <Textarea
+                    rows={2}
+                    value={discountNote}
+                    onChange={(e) => setDiscountNote(e.target.value)}
+                    placeholder="Reason for honored amount / discount adjustment..."
+                    className="text-xs resize-none"
+                  />
+                </div>
+
+                <DialogFooter className="gap-2 pt-2">
+                  <Button
+                    variant="outline"
+                    disabled={savingDiscount}
+                    onClick={() => setDiscountLead(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={savingDiscount || hasError}
+                    onClick={async () => {
+                      if (!discountLead || hasError) return
+                      setSavingDiscount(true)
+                      try {
+                        const payloadBody =
+                          discountEditSource === 'SETTLED'
+                            ? {
+                                mode: 'SETTLED',
+                                settledValue: Number(settledInput),
+                                note: discountNote,
+                              }
+                            : {
+                                mode: 'DISCOUNT',
+                                discountType,
+                                discountValue: Number(discountInput),
+                                note: discountNote,
+                              }
+                        const res = await fetch(`/api/agreement-leads/${discountLead.id}/discount`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(payloadBody),
+                        })
+                        const json = await res.json()
+                        if (!res.ok || !json?.success) {
+                          throw new Error(json?.error ?? 'Failed to update discount')
+                        }
+                        setLeads((prev) =>
+                          prev.map((item) =>
+                            item.id === discountLead.id
+                              ? {
+                                  ...item,
+                                  originalQuotationTotal: json.data.originalQuotationTotal,
+                                  discountApplied: json.data.discountApplied,
+                                  settledAgreementValue: json.data.settledAgreementValue,
+                                }
+                              : item,
+                          ),
+                        )
+                        toast.success('Honored amount & settled value updated')
+                        setDiscountLead(null)
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Failed to update discount')
+                      } finally {
+                        setSavingDiscount(false)
+                      }
+                    }}
+                  >
+                    {savingDiscount ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <Save className="h-4 w-4 mr-1.5" />}
+                    Save Changes
+                  </Button>
+                </DialogFooter>
+              </div>
+            )
+          })()}
         </DialogContent>
       </Dialog>
     </div>
