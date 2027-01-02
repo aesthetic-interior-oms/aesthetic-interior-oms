@@ -128,6 +128,7 @@ type ConveyanceRow = {
   approvedByName?: string | null
   paidAt?: string | null
   paymentDetails?: ConveyancePaymentDetails | null
+  requesterBkashNumber?: string | null
   linkedSiteWork?: {
     tempProjectId: string
     tempProjectName: string
@@ -557,7 +558,10 @@ export function ConveyanceVerificationModule({
     noteOverride?: string,
   ) => {
     if (action === 'PAID') {
-      setSinglePayForm(INITIAL_PAYMENT_FORM_STATE)
+      setSinglePayForm({
+        ...INITIAL_PAYMENT_FORM_STATE,
+        receiverMobileNumber: request.requesterBkashNumber ?? '',
+      })
     }
     setReviewDialog({
       open: true,
@@ -3415,6 +3419,7 @@ export function ConveyanceVerificationModule({
             id: r.id,
             requesterId: r.requesterId,
             requesterName: r.requester.fullName,
+            requesterBkashNumber: r.requesterBkashNumber ?? null,
             voucherNo: r.voucherNo,
             clientName: r.clientName,
             clientLocation: r.clientLocation,

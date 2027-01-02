@@ -26,7 +26,9 @@ import {
   Banknote,
   Ban,
   Scissors,
-  FilePenLine
+  FilePenLine,
+  Smartphone,
+  Check,
 } from 'lucide-react'
 import { uploadDirectGCSFile } from '@/lib/client-gcs-upload'
 import {
@@ -108,6 +110,9 @@ export default function ConveyancePage() {
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingRequest, setEditingRequest] = useState<RequestRow | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [myBkashNumber, setMyBkashNumber] = useState<string>('')
+  const [bkashInput, setBkashInput] = useState<string>('')
+  const [savingBkash, setSavingBkash] = useState(false)
 
   const resetFormFields = () => {
     setEditingRequest(null)
@@ -279,6 +284,13 @@ export default function ConveyancePage() {
         setMembers(data.members || [])
         if (data.actor) {
           setActorInfo(data.actor)
+        }
+        if (typeof data.myBkashNumber === 'string') {
+          setMyBkashNumber(data.myBkashNumber)
+          setBkashInput(data.myBkashNumber)
+        } else {
+          setMyBkashNumber('')
+          setBkashInput('')
         }
         if (projectClientsResponse.ok) {
           const pcData = await projectClientsResponse.json().catch(() => null)
@@ -582,6 +594,73 @@ export default function ConveyancePage() {
                 + Write Conveyance Cheque
               </>
             )}
+          </Button>
+        </div>
+      </div>
+
+      {/* Employee Saved bKash Number Bar */}
+      <div className="rounded-xl border border-pink-200/80 bg-pink-50/50 dark:border-pink-900/60 dark:bg-pink-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-2.5">
+          <div className="rounded-lg bg-pink-100 dark:bg-pink-900/50 p-2 text-pink-700 dark:text-pink-300 shrink-0">
+            <Smartphone className="h-4 w-4" />
+          </div>
+          <div className="space-y-0.5">
+            <div className="text-xs font-semibold text-foreground flex items-center gap-2">
+              <span>My bKash Number (For Receiving Conveyance)</span>
+              {myBkashNumber && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Check className="h-2.5 w-2.5" />
+                  Saved: {myBkashNumber}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Save your personal bKash number once so Accounts can auto-fill it when paying your conveyance bills.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Input
+            type="tel"
+            value={bkashInput}
+            onChange={(e) => setBkashInput(e.target.value)}
+            placeholder="017XXXXXXXX"
+            maxLength={20}
+            disabled={savingBkash}
+            className="h-8 w-40 bg-background font-mono text-xs"
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={savingBkash || bkashInput.trim() === myBkashNumber}
+            onClick={async () => {
+              setSavingBkash(true)
+              try {
+                const res = await fetch('/api/conveyance/my-bkash', {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ bkashNumber: bkashInput.trim() }),
+                })
+                const data = await res.json().catch(() => null)
+                if (!res.ok || !data?.success) {
+                  throw new Error(data?.error || 'Could not save bKash number')
+                }
+                const saved = typeof data.bkashNumber === 'string' ? data.bkashNumber : ''
+                setMyBkashNumber(saved)
+                setBkashInput(saved)
+                toast.success(
+                  saved ? `Saved your bKash number: ${saved}` : 'Cleared your saved bKash number.',
+                )
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : 'Could not save bKash number')
+              } finally {
+                setSavingBkash(false)
+              }
+            }}
+            className="h-8 px-3 text-xs font-medium"
+          >
+            {savingBkash ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
           </Button>
         </div>
       </div>

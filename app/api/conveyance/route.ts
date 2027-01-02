@@ -21,6 +21,7 @@ import { getEffectiveConveyanceImageUrls, parseConveyanceBills, parseConveyanceC
 import { extractPaymentDetails, type ConveyancePaymentDetails } from '@/lib/conveyance-payment'
 import { getSavedPaymentAccountsConfig } from '@/lib/conveyance-payment-server'
 import { getBkashPayoutStatus } from '@/lib/bkash-payout'
+import { getSavedBkashNumbersForUsers } from '@/lib/conveyance-user-bkash-server'
 import { matchLinkedSiteWorkForConveyance } from '@/lib/conveyance-project-clients'
 import { getSavedProjectClientsList } from '@/lib/conveyance-project-clients-server'
 import { isGCSUploadUrl } from '@/lib/gcs-storage'
@@ -235,18 +236,22 @@ export async function GET(request: NextRequest) {
   const approvedOrPaidIds = rawRequests
     .filter((r) => r.status === 'APPROVED' || r.status === 'PAID')
     .map((r) => r.id)
-  const auditLogs = approvedOrPaidIds.length
-    ? await prisma.conveyanceAuditLog.findMany({
-        where: { requestId: { in: approvedOrPaidIds }, action: 'STATUS_CHANGED' },
-        select: {
-          requestId: true,
-          createdAt: true,
-          afterData: true,
-          actor: { select: { fullName: true } },
-        },
-        orderBy: { createdAt: 'asc' },
-      })
-    : []
+  const requesterUserIds = [...new Set([...rawRequests.map((r) => r.requesterId), actor.id])]
+  const [auditLogs, bkashNumbersMap] = await Promise.all([
+    approvedOrPaidIds.length
+      ? prisma.conveyanceAuditLog.findMany({
+          where: { requestId: { in: approvedOrPaidIds }, action: 'STATUS_CHANGED' },
+          select: {
+            requestId: true,
+            createdAt: true,
+            afterData: true,
+            actor: { select: { fullName: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        })
+      : Promise.resolve([]),
+    getSavedBkashNumbersForUsers(requesterUserIds),
+  ])
 
   const statusDatesMap = new Map<
     string,
@@ -298,6 +303,7 @@ export async function GET(request: NextRequest) {
       approvedByName,
       paidAt,
       paymentDetails: dates?.paymentDetails ?? null,
+      requesterBkashNumber: bkashNumbersMap.get(row.requesterId) ?? null,
       linkedSiteWork: matchLinkedSiteWorkForConveyance(
         row.clientName,
         row.clientLocation,
@@ -418,6 +424,7 @@ export async function GET(request: NextRequest) {
     statusCounts,
     paymentAccounts,
     bkashPayoutStatus: manage ? getBkashPayoutStatus() : null,
+    myBkashNumber: bkashNumbersMap.get(actor.id) ?? null,
     projectClients: projectClients.filter((item) => item.isActive),
     permissions: {
       canApprove: canVerifyConveyance(actor),

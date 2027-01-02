@@ -29,6 +29,7 @@ export type OtpShortlistRequest = {
   id: string
   requesterId: string
   requesterName: string
+  requesterBkashNumber?: string | null
   voucherNo: string | null
   clientName: string
   clientLocation: string
@@ -103,11 +104,21 @@ export function ConveyanceOtpPaymentDialog({
 
   useEffect(() => {
     if (!open) return
-    setPaymentForm(INITIAL_PAYMENT_FORM_STATE)
+    const savedNumbers = [
+      ...new Set(
+        requests
+          .map((r) => r.requesterBkashNumber?.trim() || '')
+          .filter(Boolean),
+      ),
+    ]
+    setPaymentForm({
+      ...INITIAL_PAYMENT_FORM_STATE,
+      receiverMobileNumber: savedNumbers.length === 1 ? savedNumbers[0] : '',
+    })
     setAccountsNote('')
     setUserStates({})
     setGeneratingAll(false)
-  }, [open])
+  }, [open, requests])
 
   const allVerified = groups.length > 0 && groups.every((g) => userStates[g.recipientId]?.verified)
   const anyBusy =
